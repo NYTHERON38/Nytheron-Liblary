@@ -2,13 +2,15 @@
   "entities": {
     "UserProfile": {
       "title": "User Profile",
-      "description": "Private user profile and annual reading goal stored per authenticated user.",
+      "description": "Private user profile, annual book goal, and daily reading goals stored per authenticated user.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
         "displayName": { "type": "string", "description": "Reader display name." },
         "photoUrl": { "type": "string", "description": "Optional profile photo URL." },
         "readingGoal": { "type": "integer", "description": "Annual book reading goal (1-500)." },
+        "dailyPageGoal": { "type": "integer", "description": "Optional daily page reading goal (1-1000)." },
+        "dailyMinuteGoal": { "type": "integer", "description": "Optional daily reading duration goal in minutes (1-600)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -16,21 +18,31 @@
     },
     "UserBook": {
       "title": "User Book Shelf Entry",
-      "description": "Tracks a book's reading status, progress, personal rating, favorite flag, and private notes.",
+      "description": "Tracks a book's reading status, progress, dates, re-reads, series, detailed sub-ratings, favorite flag, and private notes.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
-        "bookId": { "type": "string", "description": "Sanitized Open Library work identifier matching document ID." },
+        "bookId": { "type": "string", "description": "Sanitized catalog or manual book identifier matching document ID." },
         "title": { "type": "string", "description": "Book title." },
         "author": { "type": "string", "description": "Primary author name(s)." },
-        "coverUrl": { "type": "string", "description": "Optional Open Library cover URL." },
+        "coverUrl": { "type": "string", "description": "Optional book cover URL." },
+        "isbn": { "type": "string", "description": "Optional ISBN-10 or ISBN-13." },
+        "manualEntry": { "type": "boolean", "description": "Whether this book was added manually by the user." },
         "publishYear": { "type": "integer", "description": "Optional first publish year." },
-        "pageCount": { "type": "integer", "description": "Optional estimated page count." },
+        "pageCount": { "type": "integer", "description": "Optional page count." },
         "status": { "type": "string", "enum": ["want_to_read", "reading", "read"], "description": "Reading shelf status." },
         "currentPage": { "type": "integer", "description": "Optional current reading page." },
-        "rating": { "type": "integer", "description": "Personal rating 0-5 (0 = unrated)." },
+        "rating": { "type": "integer", "description": "Overall personal rating 0-5 (0 = unrated)." },
+        "pacingRating": { "type": "integer", "description": "Optional pacing/flow sub-rating 0-5 (0 = unrated)." },
+        "plotRating": { "type": "integer", "description": "Optional plot/structure sub-rating 0-5 (0 = unrated)." },
+        "styleRating": { "type": "integer", "description": "Optional writing style sub-rating 0-5 (0 = unrated)." },
+        "seriesName": { "type": "string", "description": "Optional book series name." },
+        "seriesOrder": { "type": "integer", "description": "Optional order index within the series (0-200, 0 = unset)." },
+        "startedDate": { "type": "string", "description": "Optional YYYY-MM-DD start date (or empty string)." },
+        "finishedDate": { "type": "string", "description": "Optional YYYY-MM-DD finish date (or empty string)." },
+        "rereadCount": { "type": "integer", "description": "Optional re-read count (0-99)." },
         "favorite": { "type": "boolean", "description": "Whether marked as favorite." },
-        "notes": { "type": "string", "description": "Optional private reading notes." },
+        "notes": { "type": "string", "description": "Optional private general reading notes." },
         "subjects": { "type": "array", "description": "Up to 10 subject tags." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
@@ -59,7 +71,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the author." },
-        "bookId": { "type": "string", "description": "Sanitized Open Library work identifier." },
+        "bookId": { "type": "string", "description": "Sanitized catalog work identifier." },
         "bookTitle": { "type": "string", "description": "Title of the reviewed book." },
         "bookAuthor": { "type": "string", "description": "Author of the reviewed book." },
         "coverUrl": { "type": "string", "description": "Optional book cover URL." },
@@ -80,7 +92,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
-        "bookId": { "type": "string", "description": "Sanitized Open Library work identifier." },
+        "bookId": { "type": "string", "description": "Sanitized catalog book identifier." },
         "bookTitle": { "type": "string", "description": "Book title." },
         "bookAuthor": { "type": "string", "description": "Book author." },
         "text": { "type": "string", "description": "Quote text." },
@@ -93,11 +105,11 @@
     },
     "ReadingSession": {
       "title": "Reading Session",
-      "description": "Logged timed reading session used for streaks and weekly reading charts.",
+      "description": "Logged timed reading session used for streaks, reading speed, and weekly reading charts.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
-        "bookId": { "type": "string", "description": "Sanitized Open Library work identifier." },
+        "bookId": { "type": "string", "description": "Sanitized book identifier." },
         "bookTitle": { "type": "string", "description": "Book title." },
         "durationSeconds": { "type": "integer", "description": "Duration in seconds (1-43200)." },
         "pagesRead": { "type": "integer", "description": "Number of pages read in this session (0-2000)." },
@@ -106,12 +118,64 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "bookId", "bookTitle", "durationSeconds", "pagesRead", "sessionDate", "createdAt", "updatedAt"]
+    },
+    "PageReadingNote": {
+      "title": "Page Reading Note",
+      "description": "Page-anchored dated reading note attached to a specific book.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "bookId": { "type": "string", "description": "Sanitized book identifier." },
+        "bookTitle": { "type": "string", "description": "Book title." },
+        "text": { "type": "string", "description": "Note content (1-2000 chars)." },
+        "pageNumber": { "type": "integer", "description": "Optional page number (0-20000)." },
+        "noteDate": { "type": "string", "description": "Local YYYY-MM-DD date string." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "bookId", "bookTitle", "text", "noteDate", "createdAt", "updatedAt"]
+    },
+    "VocabEntry": {
+      "title": "Vocabulary Entry",
+      "description": "Personal vocabulary word learned while reading.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "word": { "type": "string", "description": "Vocabulary word or phrase (1-100 chars)." },
+        "meaning": { "type": "string", "description": "Definition or personal note (1-600 chars)." },
+        "exampleSentence": { "type": "string", "description": "Optional sentence or excerpt (0-600 chars)." },
+        "bookId": { "type": "string", "description": "Optional sanitized book ID." },
+        "bookTitle": { "type": "string", "description": "Optional book title." },
+        "pageNumber": { "type": "integer", "description": "Optional page number (0-20000)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "word", "meaning", "createdAt", "updatedAt"]
+    },
+    "WishlistItem": {
+      "title": "Wishlist Item",
+      "description": "Book planned for purchase with priority and optional budget estimate in TRY.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "bookId": { "type": "string", "description": "Optional sanitized book ID." },
+        "title": { "type": "string", "description": "Book title (1-250 chars)." },
+        "author": { "type": "string", "description": "Author name (1-200 chars)." },
+        "coverUrl": { "type": "string", "description": "Optional cover URL." },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"], "description": "Purchase priority." },
+        "priceTry": { "type": "integer", "description": "Optional estimated price in TRY (0-100000)." },
+        "storeNote": { "type": "string", "description": "Optional bookstore or edition note (0-300 chars)." },
+        "purchased": { "type": "boolean", "description": "Whether already purchased." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "title", "author", "priority", "purchased", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-only user profile and reading goal."
+      "description": "Owner-only user profile and reading goals."
     },
     "/users/{userId}/books/{bookKey}": {
       "schema": { "$ref": "#/entities/UserBook" },
@@ -127,7 +191,19 @@
     },
     "/users/{userId}/readingSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/ReadingSession" },
-      "description": "Timed reading sessions for streaks and charts."
+      "description": "Timed reading sessions for streaks, reading speed, and charts."
+    },
+    "/users/{userId}/readingNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/PageReadingNote" },
+      "description": "Page-anchored dated reading notes owned by the user."
+    },
+    "/users/{userId}/vocabulary/{wordId}": {
+      "schema": { "$ref": "#/entities/VocabEntry" },
+      "description": "Personal vocabulary notebook entries owned by the user."
+    },
+    "/users/{userId}/wishlist/{itemId}": {
+      "schema": { "$ref": "#/entities/WishlistItem" },
+      "description": "Books planned to buy with priority and budget tracking."
     },
     "/bookReviews/{reviewId}": {
       "schema": { "$ref": "#/entities/BookReview" },

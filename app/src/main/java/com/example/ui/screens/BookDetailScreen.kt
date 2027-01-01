@@ -37,10 +37,22 @@ import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.ui.platform.LocalContext
+import com.example.data.model.PageReadingNote
 import com.example.data.model.QuoteThemeKey
+import com.example.data.model.ReadingStatsSummary
+import com.example.data.model.WishlistPriority
+import com.example.data.model.estimateBookFinish
+import com.example.ui.components.BookQuickExtrasRow
+import com.example.ui.components.BookSeriesCard
+import com.example.ui.components.DatesAndRereadCard
+import com.example.ui.components.PageReadingNotesCard
+import com.example.ui.components.ReadingSpeedEstimateCard
+import com.example.ui.components.SubRatingsCard
+import com.example.ui.utils.BookCompletionCardUtil
 import com.example.ui.utils.QuoteShareUtil
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -119,6 +131,19 @@ fun BookDetailScreen(
     onDeleteReview: (String) -> Unit,
     onAddQuote: (String, Int?, QuoteThemeKey) -> Unit = { _, _, _ -> },
     onStartTimer: () -> Unit = {},
+    allUserBooks: List<UserBook> = emptyList(),
+    pageNotes: List<PageReadingNote> = emptyList(),
+    readingStats: ReadingStatsSummary? = null,
+    dailyPageGoal: Int = 25,
+    onAuthorClick: (String) -> Unit = {},
+    onOpenBook: (CatalogBook) -> Unit = {},
+    onUpdateSubRatings: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onUpdateDatesAndReread: (String, String, Int) -> Unit = { _, _, _ -> },
+    onUpdateSeries: (String, Int?) -> Unit = { _, _ -> },
+    onAddPageNote: (String, Int?) -> Unit = { _, _ -> },
+    onDeletePageNote: (String) -> Unit = {},
+    onAddVocab: (word: String, meaning: String, example: String?, page: Int?) -> Unit = { _, _, _, _ -> },
+    onAddToWishlist: (priority: WishlistPriority, priceTry: Int?, storeNote: String?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -136,6 +161,8 @@ fun BookDetailScreen(
     var showNotesDialog by remember { mutableStateOf(false) }
     var showQuoteDialog by remember { mutableStateOf(false) }
     var showRemoveDialog by remember { mutableStateOf(false) }
+    var showVocabDialog by remember { mutableStateOf(false) }
+    var showWishlistDialog by remember { mutableStateOf(false) }
 
     val reviews = (reviewsState as? UiState.Success)?.data.orEmpty()
     val myReview = reviews.firstOrNull { it.userId == currentUserId }
@@ -253,13 +280,34 @@ fun BookDetailScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center,
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = book.author,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onAuthorClick(book.author) }
+                                .testTag("detail_author_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = book.author,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Yazar sayfasını aç",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
 
                         // Metadata pills
@@ -502,6 +550,81 @@ fun BookDetailScreen(
                         }
                     }
                 }
+
+                // Completion card share + quick vocab & wishlist actions
+                BookQuickExtrasRow(
+                    showCompletionCardShare = userBook != null,
+                    onShareCompletionCard = {
+                        BookCompletionCardUtil.shareCompletionCard(
+                            context = context,
+                            book = book,
+                            userBook = userBook,
+                            reviewSnippet = myReview?.comment,
+                        )
+                    },
+                    onAddWord = { showVocabDialog = true },
+                    onAddToWishlist = { showWishlistDialog = true },
+                )
+
+                // Reading speed & estimated finish date when reading a book with known pages
+                val effectiveTotalPages = userBook?.pageCount?.toInt()?.takeIf { it > 0 } ?: book.pageCount ?: 0
+                val finishEstimate = remember(userBook?.currentPage, effectiveTotalPages, readingStats, dailyPageGoal) {
+                    if (userBook != null && userBook.readingStatus == ReadingStatus.READING && readingStats != null) {
+                        estimateBookFinish(
+                            currentPage = userBook.currentPage.toInt(),
+                            totalPages = effectiveTotalPages,
+                            stats = readingStats,
+                            dailyPageGoal = dailyPageGoal,
+                        )
+                    } else null
+                }
+                if (finishEstimate != null) {
+                    ReadingSpeedEstimateCard(estimate = finishEstimate)
+                }
+
+                // Detailed Sub-Ratings (Akıcılık, Kurgu, Anlatım)
+                if (currentUserId.isNotBlank()) {
+                    SubRatingsCard(
+                        pacingRating = (userBook?.pacingRating ?: 0L).toInt(),
+                        plotRating = (userBook?.plotRating ?: 0L).toInt(),
+                        styleRating = (userBook?.styleRating ?: 0L).toInt(),
+                        onSaveSubRatings = onUpdateSubRatings,
+                    )
+                }
+
+                // Dates & Re-read counter + Series tracking (when book is on user's shelf)
+                if (userBook != null) {
+                    DatesAndRereadCard(
+                        userBook = userBook,
+                        onSaveDatesAndReread = onUpdateDatesAndReread,
+                    )
+                    val seriesKey = userBook.seriesName?.trim()?.lowercase().orEmpty()
+                    val siblings = remember(allUserBooks, seriesKey, userBook.bookId) {
+                        if (seriesKey.isBlank()) emptyList()
+                        else allUserBooks
+                            .filter {
+                                it.bookId != userBook.bookId &&
+                                    it.seriesName?.trim()?.lowercase() == seriesKey
+                            }
+                            .sortedBy { it.seriesOrder ?: 999L }
+                    }
+                    BookSeriesCard(
+                        userBook = userBook,
+                        seriesSiblings = siblings,
+                        onEditSeries = onUpdateSeries,
+                        onOpenSiblingBook = onOpenBook,
+                    )
+                }
+
+                // Page-based dated reading notes
+                if (currentUserId.isNotBlank()) {
+                    PageReadingNotesCard(
+                        notes = pageNotes,
+                        defaultPage = userBook?.currentPage?.toInt()?.takeIf { it > 0 },
+                        onAddNote = onAddPageNote,
+                        onDeleteNote = onDeletePageNote,
+                    )
+                }
             }
         }
 
@@ -660,6 +783,30 @@ fun BookDetailScreen(
                 }
             }
         }
+    }
+
+    if (showVocabDialog) {
+        AddVocabDialog(
+            initialBookTitle = book.title,
+            initialPage = userBook?.currentPage?.takeIf { it > 0L }?.toString().orEmpty(),
+            onDismiss = { showVocabDialog = false },
+            onConfirm = { word, meaning, example, _, page ->
+                onAddVocab(word, meaning, example, page)
+                showVocabDialog = false
+            },
+        )
+    }
+
+    if (showWishlistDialog) {
+        AddWishlistDialog(
+            initialTitle = book.title,
+            initialAuthor = book.author,
+            onDismiss = { showWishlistDialog = false },
+            onConfirm = { _, _, priority, price, note ->
+                onAddToWishlist(priority, price, note)
+                showWishlistDialog = false
+            },
+        )
     }
 
     // Add to reading list bottom sheet

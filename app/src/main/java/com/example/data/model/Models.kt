@@ -67,6 +67,8 @@ data class UserProfile(
     val displayName: String = "",
     val photoUrl: String? = null,
     val readingGoal: Long = 24L,
+    val dailyPageGoal: Long = 25L,
+    val dailyMinuteGoal: Long = 20L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -84,11 +86,21 @@ data class UserBook(
     val title: String = "",
     val author: String = "",
     val coverUrl: String? = null,
+    val isbn: String? = null,
+    val manualEntry: Boolean = false,
     val publishYear: Long? = null,
     val pageCount: Long? = null,
     val status: String = ReadingStatus.WANT_TO_READ.key,
     val currentPage: Long = 0L,
     val rating: Long = 0L,
+    val pacingRating: Long = 0L,
+    val plotRating: Long = 0L,
+    val styleRating: Long = 0L,
+    val seriesName: String? = null,
+    val seriesOrder: Long? = null,
+    val startedDate: String? = null,
+    val finishedDate: String? = null,
+    val rereadCount: Long = 0L,
     val favorite: Boolean = false,
     val notes: String? = null,
     val subjects: List<String> = emptyList(),
@@ -115,6 +127,8 @@ data class UserBook(
         publishYear = publishYear?.toInt(),
         pageCount = pageCount?.toInt(),
         subjects = subjects,
+        isbn = isbn,
+        sourceLabel = if (manualEntry) "Manuel Kayıt" else null,
     )
 }
 
@@ -335,6 +349,87 @@ data class ReadingSession(
     @ServerTimestamp val updatedAt: com.google.firebase.Timestamp? = null,
 )
 
+/**
+ * Firestore document: /users/{userId}/readingNotes/{noteId}
+ */
+@Keep
+@IgnoreExtraProperties
+data class PageReadingNote(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val bookId: String = "",
+    val bookTitle: String = "",
+    val text: String = "",
+    val pageNumber: Long? = null,
+    val noteDate: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+/**
+ * Firestore document: /users/{userId}/vocabulary/{wordId}
+ */
+@Keep
+@IgnoreExtraProperties
+data class VocabEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val word: String = "",
+    val meaning: String = "",
+    val exampleSentence: String? = null,
+    val bookId: String? = null,
+    val bookTitle: String? = null,
+    val pageNumber: Long? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+enum class WishlistPriority(val key: String, val labelTr: String) {
+    HIGH("high", "Yüksek"),
+    MEDIUM("medium", "Orta"),
+    LOW("low", "Düşük");
+
+    companion object {
+        fun fromKey(raw: String?): WishlistPriority =
+            entries.firstOrNull { it.key == raw } ?: MEDIUM
+    }
+}
+
+/**
+ * Firestore document: /users/{userId}/wishlist/{itemId}
+ */
+@Keep
+@IgnoreExtraProperties
+data class WishlistItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val bookId: String? = null,
+    val title: String = "",
+    val author: String = "",
+    val coverUrl: String? = null,
+    val priority: String = WishlistPriority.MEDIUM.key,
+    val priceTry: Long? = null,
+    val storeNote: String? = null,
+    val purchased: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val priorityLevel: WishlistPriority
+        get() = WishlistPriority.fromKey(priority)
+
+    fun toCatalogBook(): CatalogBook {
+        val cleanId = bookId?.takeIf { it.isNotBlank() } ?: sanitizeBookId("wish_$id")
+        return CatalogBook(
+            bookId = cleanId,
+            workKey = "/works/$cleanId",
+            title = title,
+            author = author,
+            coverUrl = coverUrl,
+            thumbnailUrl = coverUrl,
+        )
+    }
+}
+
 data class DayStat(
     val dateIso: String,
     val dayLabelTr: String,
@@ -347,14 +442,36 @@ data class ReadingStatsSummary(
     val longestStreak: Int,
     val totalMinutes: Int,
     val todayMinutes: Int,
+    val todayPages: Int = 0,
     val totalSessionPages: Int,
+    val pagesPerHour: Double? = null,
+    val minutesPerPage: Double? = null,
+    val averageDailyPages: Double = 0.0,
     val last7Days: List<DayStat>,
     val topGenres: List<Pair<String, Int>>,
+)
+
+data class BookFinishEstimate(
+    val remainingPages: Int,
+    val estimatedMinutesLeft: Int?,
+    val estimatedDaysLeft: Int,
+    val estimatedFinishDateTr: String,
+    val pagesPerHour: Double?,
 )
 
 fun todayIsoDate(): String {
     val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
     return sdf.format(java.util.Date())
+}
+
+fun formatIsoDateTr(isoDate: String?): String {
+    if (isoDate.isNullOrBlank() || isoDate.length != 10) return "—"
+    return runCatching {
+        val parser = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val parsed = parser.parse(isoDate) ?: return isoDate
+        val formatter = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.forLanguageTag("tr-TR"))
+        formatter.format(parsed)
+    }.getOrDefault(isoDate)
 }
 
 fun computeReadingStats(
@@ -369,6 +486,8 @@ fun computeReadingStats(
     val activeDates = mutableSetOf<String>()
     var totalSeconds = 0L
     var totalPages = 0L
+    var speedSeconds = 0L
+    var speedPages = 0L
 
     sessions.forEach { s ->
         if (s.sessionDate.length == 10) {
@@ -379,6 +498,10 @@ fun computeReadingStats(
         }
         totalSeconds += s.durationSeconds
         totalPages += s.pagesRead
+        if (s.pagesRead > 0L && s.durationSeconds >= 30L) {
+            speedSeconds += s.durationSeconds
+            speedPages += s.pagesRead
+        }
     }
 
     val cal = java.util.Calendar.getInstance()
@@ -389,6 +512,19 @@ fun computeReadingStats(
 
     val todayKey = isoFormat.format(cal.time)
     val todayMinutes = minutesByDay[todayKey] ?: 0
+    val todayPages = pagesByDay[todayKey] ?: 0
+
+    // Reading speed from timed sessions that logged pages
+    val pagesPerHour = if (speedPages > 0L && speedSeconds > 0L) {
+        (speedPages.toDouble() / (speedSeconds.toDouble() / 3600.0)).coerceIn(1.0, 300.0)
+    } else null
+    val minutesPerPage = if (pagesPerHour != null && pagesPerHour > 0.0) {
+        60.0 / pagesPerHour
+    } else null
+    val activePageDays = pagesByDay.values.count { it > 0 }
+    val averageDailyPages = if (activePageDays > 0) {
+        totalPages.toDouble() / activePageDays.toDouble()
+    } else 0.0
 
     // Last 7 days oldest -> newest
     val last7 = mutableListOf<DayStat>()
@@ -462,9 +598,42 @@ fun computeReadingStats(
         longestStreak = longestStreak,
         totalMinutes = (totalSeconds / 60L).toInt(),
         todayMinutes = todayMinutes,
+        todayPages = todayPages,
         totalSessionPages = totalPages.toInt(),
+        pagesPerHour = pagesPerHour,
+        minutesPerPage = minutesPerPage,
+        averageDailyPages = averageDailyPages,
         last7Days = last7,
         topGenres = topGenres,
+    )
+}
+
+fun estimateBookFinish(
+    currentPage: Int,
+    totalPages: Int,
+    stats: ReadingStatsSummary,
+    dailyPageGoal: Int = 25,
+): BookFinishEstimate? {
+    if (totalPages <= 0 || currentPage >= totalPages) return null
+    val remaining = (totalPages - currentPage).coerceAtLeast(1)
+    val estimatedMinutesLeft = stats.pagesPerHour?.takeIf { it > 0.5 }?.let { pph ->
+        ((remaining.toDouble() / pph) * 60.0).toInt().coerceAtLeast(1)
+    }
+    val dailyPace = when {
+        stats.averageDailyPages >= 3.0 -> stats.averageDailyPages
+        else -> dailyPageGoal.coerceAtLeast(1).toDouble()
+    }
+    val daysLeft = kotlin.math.ceil(remaining.toDouble() / dailyPace).toInt().coerceIn(1, 3650)
+    val finishCal = java.util.Calendar.getInstance().apply {
+        add(java.util.Calendar.DAY_OF_YEAR, daysLeft)
+    }
+    val formatter = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.forLanguageTag("tr-TR"))
+    return BookFinishEstimate(
+        remainingPages = remaining,
+        estimatedMinutesLeft = estimatedMinutesLeft,
+        estimatedDaysLeft = daysLeft,
+        estimatedFinishDateTr = formatter.format(finishCal.time),
+        pagesPerHour = stats.pagesPerHour,
     )
 }
 

@@ -8,6 +8,7 @@ import com.example.data.model.BookQuote
 import com.example.data.model.BookReview
 import com.example.data.model.CatalogBook
 import com.example.data.model.ListColorKey
+import com.example.data.model.PageReadingNote
 import com.example.data.model.QuoteThemeKey
 import com.example.data.model.ReadingList
 import com.example.data.model.ReadingSession
@@ -15,6 +16,9 @@ import com.example.data.model.ReadingStatus
 import com.example.data.model.UiState
 import com.example.data.model.UserBook
 import com.example.data.model.UserProfile
+import com.example.data.model.VocabEntry
+import com.example.data.model.WishlistItem
+import com.example.data.model.WishlistPriority
 import com.example.data.model.sanitizeBookId
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -112,6 +116,45 @@ class LibraryViewModel(
             val root = unwrapFirestoreErrorOrThrow(error)
             Log.w(TAG, "Error observing reading sessions", root)
             emit(UiState.Error(root.message ?: "Okuma oturumları yüklenemedi."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading,
+        )
+
+    val readingNotesState: StateFlow<UiState<List<PageReadingNote>>> = repository.observeReadingNotes(currentUserId)
+        .map<List<PageReadingNote>, UiState<List<PageReadingNote>>> { UiState.Success(it) }
+        .catch { error ->
+            val root = unwrapFirestoreErrorOrThrow(error)
+            Log.w(TAG, "Error observing reading notes", root)
+            emit(UiState.Error(root.message ?: "Okuma notları yüklenemedi."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading,
+        )
+
+    val vocabularyState: StateFlow<UiState<List<VocabEntry>>> = repository.observeVocabulary(currentUserId)
+        .map<List<VocabEntry>, UiState<List<VocabEntry>>> { UiState.Success(it) }
+        .catch { error ->
+            val root = unwrapFirestoreErrorOrThrow(error)
+            Log.w(TAG, "Error observing vocabulary", root)
+            emit(UiState.Error(root.message ?: "Kelime defteri yüklenemedi."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading,
+        )
+
+    val wishlistState: StateFlow<UiState<List<WishlistItem>>> = repository.observeWishlist(currentUserId)
+        .map<List<WishlistItem>, UiState<List<WishlistItem>>> { UiState.Success(it) }
+        .catch { error ->
+            val root = unwrapFirestoreErrorOrThrow(error)
+            Log.w(TAG, "Error observing wishlist", root)
+            emit(UiState.Error(root.message ?: "Alınacaklar listesi yüklenemedi."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -412,6 +455,200 @@ class LibraryViewModel(
             }.onFailure {
                 _messages.tryEmit("Okuma oturumu kaydedilemedi.")
             }
+        }
+    }
+
+    fun updateDailyGoals(dailyPageGoal: Int, dailyMinuteGoal: Int) {
+        viewModelScope.launch {
+            repository.updateDailyGoals(dailyPageGoal, dailyMinuteGoal)
+                .onSuccess {
+                    _messages.tryEmit("Günlük hedefiniz $dailyPageGoal sayfa / $dailyMinuteGoal dk olarak güncellendi.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Günlük hedefler güncellenemedi.")
+                }
+        }
+    }
+
+    fun addManualBook(
+        title: String,
+        author: String,
+        pageCount: Int?,
+        publishYear: Int?,
+        isbn: String?,
+        seriesName: String?,
+        seriesOrder: Int?,
+        coverUrl: String?,
+        status: ReadingStatus,
+        onCreated: (CatalogBook) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            repository.addManualBook(
+                title = title,
+                author = author,
+                pageCount = pageCount,
+                publishYear = publishYear,
+                isbn = isbn,
+                seriesName = seriesName,
+                seriesOrder = seriesOrder,
+                coverUrl = coverUrl,
+                status = status,
+            ).onSuccess { created ->
+                _messages.tryEmit("“${created.title.take(28)}” kitaplığınıza eklendi.")
+                onCreated(created)
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Kitap eklenemedi.")
+            }
+        }
+    }
+
+    fun updateBookDatesAndReread(
+        bookId: String,
+        startedDate: String,
+        finishedDate: String,
+        rereadCount: Int,
+    ) {
+        viewModelScope.launch {
+            repository.updateBookDatesAndReread(bookId, startedDate, finishedDate, rereadCount)
+                .onSuccess {
+                    _messages.tryEmit("Tarihler ve yeniden okuma bilgisi kaydedildi.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Tarih bilgisi kaydedilemedi.")
+                }
+        }
+    }
+
+    fun updateBookSeries(bookId: String, seriesName: String, seriesOrder: Int?) {
+        viewModelScope.launch {
+            repository.updateBookSeries(bookId, seriesName, seriesOrder)
+                .onSuccess {
+                    _messages.tryEmit(
+                        if (seriesName.isBlank()) "Seri bilgisi kaldırıldı."
+                        else "Seri bilgisi kaydedildi: ${seriesName.trim()}"
+                    )
+                }
+                .onFailure {
+                    _messages.tryEmit("Seri bilgisi kaydedilemedi.")
+                }
+        }
+    }
+
+    fun updateBookSubRatings(
+        book: CatalogBook,
+        pacingRating: Int,
+        plotRating: Int,
+        styleRating: Int,
+    ) {
+        val existing = findUserBook(book.bookId)
+        viewModelScope.launch {
+            repository.updateBookSubRatings(book, pacingRating, plotRating, styleRating, existing)
+                .onSuccess {
+                    _messages.tryEmit("Alt puanlarınız kaydedildi.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Alt puanlar kaydedilemedi.")
+                }
+        }
+    }
+
+    fun addReadingNote(book: CatalogBook, text: String, pageNumber: Int?) {
+        viewModelScope.launch {
+            repository.addReadingNote(book, text, pageNumber)
+                .onSuccess {
+                    _messages.tryEmit("Sayfa notunuz kaydedildi.")
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Not kaydedilemedi.")
+                }
+        }
+    }
+
+    fun deleteReadingNote(noteId: String) {
+        viewModelScope.launch {
+            repository.deleteReadingNote(noteId)
+                .onSuccess {
+                    _messages.tryEmit("Not silindi.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Not silinemedi.")
+                }
+        }
+    }
+
+    fun addVocabEntry(
+        word: String,
+        meaning: String,
+        exampleSentence: String?,
+        bookId: String?,
+        bookTitle: String?,
+        pageNumber: Int?,
+    ) {
+        viewModelScope.launch {
+            repository.addVocabEntry(word, meaning, exampleSentence, bookId, bookTitle, pageNumber)
+                .onSuccess {
+                    _messages.tryEmit("“${word.trim().take(24)}” kelime defterine eklendi.")
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Kelime kaydedilemedi.")
+                }
+        }
+    }
+
+    fun deleteVocabEntry(wordId: String) {
+        viewModelScope.launch {
+            repository.deleteVocabEntry(wordId)
+                .onSuccess {
+                    _messages.tryEmit("Kelime silindi.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Kelime silinemedi.")
+                }
+        }
+    }
+
+    fun addWishlistItem(
+        title: String,
+        author: String,
+        bookId: String?,
+        coverUrl: String?,
+        priority: WishlistPriority,
+        priceTry: Int?,
+        storeNote: String?,
+    ) {
+        viewModelScope.launch {
+            repository.addWishlistItem(title, author, bookId, coverUrl, priority, priceTry, storeNote)
+                .onSuccess {
+                    _messages.tryEmit("“${title.trim().take(28)}” alınacaklar listesine eklendi.")
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Alınacaklar listesine eklenemedi.")
+                }
+        }
+    }
+
+    fun toggleWishlistPurchased(item: WishlistItem) {
+        val next = !item.purchased
+        viewModelScope.launch {
+            repository.toggleWishlistPurchased(item.id, next)
+                .onSuccess {
+                    _messages.tryEmit(if (next) "Alındı olarak işaretlendi." else "Alınacaklara geri alındı.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Güncellenemedi.")
+                }
+        }
+    }
+
+    fun deleteWishlistItem(itemId: String) {
+        viewModelScope.launch {
+            repository.deleteWishlistItem(itemId)
+                .onSuccess {
+                    _messages.tryEmit("Alınacaklar listesinden kaldırıldı.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Silinemedi.")
+                }
         }
     }
 

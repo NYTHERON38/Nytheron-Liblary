@@ -5,11 +5,16 @@ import com.example.R
 import com.example.data.model.BookReview
 import com.example.data.model.CatalogBook
 import com.example.data.model.ListColorKey
+import com.example.data.model.PageReadingNote
 import com.example.data.model.ReadingList
 import com.example.data.model.ReadingStatus
 import com.example.data.model.UserBook
 import com.example.data.model.UserProfile
+import com.example.data.model.VocabEntry
+import com.example.data.model.WishlistItem
+import com.example.data.model.WishlistPriority
 import com.example.data.model.sanitizeBookId
+import com.example.data.model.todayIsoDate
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -119,6 +124,33 @@ class LibraryRepository(
         }
     }
 
+    suspend fun updateDailyGoals(
+        dailyPageGoal: Int,
+        dailyMinuteGoal: Int,
+    ): Result<Unit> {
+        var docPath = "users/unknown"
+        return try {
+            val uid = requireUserId()
+            val safePages = dailyPageGoal.coerceIn(1, 1000).toLong()
+            val safeMinutes = dailyMinuteGoal.coerceIn(1, 600).toLong()
+            val ref = db.collection("users").document(uid)
+            docPath = ref.path
+            ref.update(
+                mapOf(
+                    "dailyPageGoal" to safePages,
+                    "dailyMinuteGoal" to safeMinutes,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateDisplayName(name: String): Result<Unit> {
         var docPath = "users/unknown"
         return try {
@@ -174,19 +206,28 @@ class LibraryRepository(
             val ref = db.collection("users").document(uid).collection("books").document(bookId)
             docPath = ref.path
 
+            val today = todayIsoDate()
             if (existingBook != null && existingBook.createdAt != null) {
                 val targetPage = when (status) {
                     ReadingStatus.READ -> (existingBook.pageCount ?: book.pageCount?.toLong() ?: existingBook.currentPage)
                     ReadingStatus.WANT_TO_READ -> 0L
                     ReadingStatus.READING -> existingBook.currentPage
                 }.coerceIn(0L, 20000L)
-                ref.update(
-                    mapOf(
-                        "status" to status.key,
-                        "currentPage" to targetPage,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "status" to status.key,
+                    "currentPage" to targetPage,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (status == ReadingStatus.READING && existingBook.startedDate.isNullOrBlank()) {
+                    updates["startedDate"] = today
+                }
+                if (status == ReadingStatus.READ && existingBook.finishedDate.isNullOrBlank()) {
+                    updates["finishedDate"] = today
+                    if (existingBook.startedDate.isNullOrBlank()) {
+                        updates["startedDate"] = today
+                    }
+                }
+                ref.update(updates).await()
             } else {
                 val safePageCount = book.pageCount?.coerceIn(0, 20000)?.toLong()
                 val initialPage = if (status == ReadingStatus.READ) (safePageCount ?: 0L) else 0L
@@ -196,11 +237,15 @@ class LibraryRepository(
                     "title" to book.title.trim().take(250).ifBlank { "İsimsiz Kitap" },
                     "author" to book.author.trim().take(200).ifBlank { "Bilinmeyen Yazar" },
                     "coverUrl" to book.coverUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "isbn" to book.isbn?.trim()?.take(32)?.takeIf { it.isNotBlank() },
                     "publishYear" to book.publishYear?.takeIf { it in 0..2100 }?.toLong(),
                     "pageCount" to safePageCount,
                     "status" to status.key,
                     "currentPage" to initialPage,
                     "rating" to 0L,
+                    "startedDate" to if (status == ReadingStatus.READING || status == ReadingStatus.READ) today else null,
+                    "finishedDate" to if (status == ReadingStatus.READ) today else null,
+                    "rereadCount" to 0L,
                     "favorite" to false,
                     "subjects" to book.subjects.take(10),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -213,6 +258,202 @@ class LibraryRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addManualBook(
+        title: String,
+        author: String,
+        pageCount: Int?,
+        publishYear: Int?,
+        isbn: String?,
+        seriesName: String?,
+        seriesOrder: Int?,
+        coverUrl: String?,
+        status: ReadingStatus,
+    ): Result<CatalogBook> {
+        var docPath = "users/unknown/books"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(250)
+            val cleanAuthor = author.trim().take(200)
+            require(cleanTitle.isNotEmpty()) { "Kitap adı boş olamaz." }
+            require(cleanAuthor.isNotEmpty()) { "Yazar adı boş olamaz." }
+
+            val bookId = sanitizeBookId("manual_${System.currentTimeMillis()}")
+            val ref = db.collection("users").document(uid).collection("books").document(bookId)
+            docPath = ref.path
+            val safePages = pageCount?.takeIf { it in 1..20000 }?.toLong()
+            val safeYear = publishYear?.takeIf { it in 1000..2100 }?.toLong()
+            val cleanIsbn = isbn?.trim()?.take(32)?.takeIf { it.isNotBlank() }
+            val cleanSeries = seriesName?.trim()?.take(120)?.takeIf { it.isNotBlank() }
+            val safeSeriesOrder = if (cleanSeries != null) seriesOrder?.takeIf { it in 1..200 }?.toLong() else null
+            val cleanCover = coverUrl?.trim()?.take(500)?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            val today = todayIsoDate()
+            val initialPage = if (status == ReadingStatus.READ) (safePages ?: 0L) else 0L
+
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "bookId" to bookId,
+                "title" to cleanTitle,
+                "author" to cleanAuthor,
+                "coverUrl" to cleanCover,
+                "isbn" to cleanIsbn,
+                "manualEntry" to true,
+                "publishYear" to safeYear,
+                "pageCount" to safePages,
+                "status" to status.key,
+                "currentPage" to initialPage,
+                "rating" to 0L,
+                "seriesName" to cleanSeries,
+                "seriesOrder" to safeSeriesOrder,
+                "startedDate" to if (status == ReadingStatus.READING || status == ReadingStatus.READ) today else null,
+                "finishedDate" to if (status == ReadingStatus.READ) today else null,
+                "rereadCount" to 0L,
+                "favorite" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            ref.set(payload).await()
+
+            Result.success(
+                CatalogBook(
+                    bookId = bookId,
+                    workKey = "/works/$bookId",
+                    title = cleanTitle,
+                    author = cleanAuthor,
+                    coverUrl = cleanCover,
+                    thumbnailUrl = cleanCover,
+                    publishYear = safeYear?.toInt(),
+                    pageCount = safePages?.toInt(),
+                    isbn = cleanIsbn,
+                    sourceLabel = "Manuel Kayıt",
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBookDatesAndReread(
+        bookId: String,
+        startedDate: String,
+        finishedDate: String,
+        rereadCount: Int,
+    ): Result<Unit> {
+        var docPath = "users/unknown/books"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeBookId(bookId)
+            val dateRegex = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+            val safeStart = startedDate.trim().let { if (it.isEmpty() || dateRegex.matches(it)) it else "" }
+            val safeFinish = finishedDate.trim().let { if (it.isEmpty() || dateRegex.matches(it)) it else "" }
+            val safeReread = rereadCount.coerceIn(0, 99).toLong()
+            val ref = db.collection("users").document(uid).collection("books").document(cleanId)
+            docPath = ref.path
+            ref.update(
+                mapOf(
+                    "startedDate" to safeStart,
+                    "finishedDate" to safeFinish,
+                    "rereadCount" to safeReread,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBookSeries(
+        bookId: String,
+        seriesName: String,
+        seriesOrder: Int?,
+    ): Result<Unit> {
+        var docPath = "users/unknown/books"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeBookId(bookId)
+            val cleanName = seriesName.trim().take(120)
+            val safeOrder = if (cleanName.isBlank()) 0L else (seriesOrder ?: 0).coerceIn(0, 200).toLong()
+            val ref = db.collection("users").document(uid).collection("books").document(cleanId)
+            docPath = ref.path
+            ref.update(
+                mapOf(
+                    "seriesName" to cleanName,
+                    "seriesOrder" to safeOrder,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBookSubRatings(
+        book: CatalogBook,
+        pacingRating: Int,
+        plotRating: Int,
+        styleRating: Int,
+        existingBook: UserBook?,
+    ): Result<Unit> {
+        var docPath = "users/unknown/books"
+        return try {
+            val uid = requireUserId()
+            val bookId = sanitizeBookId(book.bookId)
+            val safePacing = pacingRating.coerceIn(0, 5).toLong()
+            val safePlot = plotRating.coerceIn(0, 5).toLong()
+            val safeStyle = styleRating.coerceIn(0, 5).toLong()
+            val ref = db.collection("users").document(uid).collection("books").document(bookId)
+            docPath = ref.path
+            if (existingBook != null && existingBook.createdAt != null) {
+                ref.update(
+                    mapOf(
+                        "pacingRating" to safePacing,
+                        "plotRating" to safePlot,
+                        "styleRating" to safeStyle,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            } else {
+                val safePageCount = book.pageCount?.coerceIn(0, 20000)?.toLong()
+                val payload = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "bookId" to bookId,
+                    "title" to book.title.trim().take(250).ifBlank { "İsimsiz Kitap" },
+                    "author" to book.author.trim().take(200).ifBlank { "Bilinmeyen Yazar" },
+                    "coverUrl" to book.coverUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "publishYear" to book.publishYear?.takeIf { it in 0..2100 }?.toLong(),
+                    "pageCount" to safePageCount,
+                    "status" to ReadingStatus.READ.key,
+                    "currentPage" to (safePageCount ?: 0L),
+                    "rating" to 0L,
+                    "pacingRating" to safePacing,
+                    "plotRating" to safePlot,
+                    "styleRating" to safeStyle,
+                    "favorite" to false,
+                    "subjects" to book.subjects.take(10),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ).filterValues { it != null }
+                ref.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -793,6 +1034,261 @@ class LibraryRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Page-Based Reading Notes ---
+
+    fun observeReadingNotes(userId: String): Flow<List<PageReadingNote>> = flow {
+        val path = "users/$userId/readingNotes"
+        emitAll(
+            db.collection("users").document(userId).collection("readingNotes")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PageReadingNote::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<PageReadingNote> { it.pageNumber ?: -1L }
+                            .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(userId, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun addReadingNote(
+        book: CatalogBook,
+        text: String,
+        pageNumber: Int?,
+        noteDate: String = todayIsoDate(),
+    ): Result<String> {
+        var docPath = "users/unknown/readingNotes"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(2000)
+            require(cleanText.isNotEmpty()) { "Not metni boş olamaz." }
+            val cleanBookId = sanitizeBookId(book.bookId)
+            val safeDate = if (Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(noteDate)) noteDate else todayIsoDate()
+            val ref = db.collection("users").document(uid).collection("readingNotes").document()
+            docPath = ref.path
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "bookId" to cleanBookId,
+                "bookTitle" to book.title.trim().take(250).ifBlank { "İsimsiz Kitap" },
+                "text" to cleanText,
+                "pageNumber" to pageNumber?.takeIf { it in 0..20000 }?.toLong(),
+                "noteDate" to safeDate,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            ref.set(payload).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteReadingNote(noteId: String): Result<Unit> {
+        var docPath = "users/unknown/readingNotes/$noteId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("readingNotes").document(noteId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Personal Vocabulary Notebook ---
+
+    fun observeVocabulary(userId: String): Flow<List<VocabEntry>> = flow {
+        val path = "users/$userId/vocabulary"
+        emitAll(
+            db.collection("users").document(userId).collection("vocabulary")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        VocabEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(userId, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun addVocabEntry(
+        word: String,
+        meaning: String,
+        exampleSentence: String?,
+        bookId: String?,
+        bookTitle: String?,
+        pageNumber: Int?,
+    ): Result<String> {
+        var docPath = "users/unknown/vocabulary"
+        return try {
+            val uid = requireUserId()
+            val cleanWord = word.trim().take(100)
+            val cleanMeaning = meaning.trim().take(600)
+            require(cleanWord.isNotEmpty()) { "Kelime boş olamaz." }
+            require(cleanMeaning.isNotEmpty()) { "Anlam alanı boş olamaz." }
+            val ref = db.collection("users").document(uid).collection("vocabulary").document()
+            docPath = ref.path
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "word" to cleanWord,
+                "meaning" to cleanMeaning,
+                "exampleSentence" to exampleSentence?.trim()?.take(600)?.takeIf { it.isNotBlank() },
+                "bookId" to bookId?.takeIf { it.isNotBlank() }?.let { sanitizeBookId(it) },
+                "bookTitle" to bookTitle?.trim()?.take(250)?.takeIf { it.isNotBlank() },
+                "pageNumber" to pageNumber?.takeIf { it in 0..20000 }?.toLong(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            ref.set(payload).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVocabEntry(wordId: String): Result<Unit> {
+        var docPath = "users/unknown/vocabulary/$wordId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("vocabulary").document(wordId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Purchase Wishlist (Priority & Budget) ---
+
+    fun observeWishlist(userId: String): Flow<List<WishlistItem>> = flow {
+        val path = "users/$userId/wishlist"
+        emitAll(
+            db.collection("users").document(userId).collection("wishlist")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WishlistItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<WishlistItem> { it.purchased }
+                            .thenBy {
+                                when (it.priorityLevel) {
+                                    WishlistPriority.HIGH -> 0
+                                    WishlistPriority.MEDIUM -> 1
+                                    WishlistPriority.LOW -> 2
+                                }
+                            }
+                            .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(userId, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun addWishlistItem(
+        title: String,
+        author: String,
+        bookId: String?,
+        coverUrl: String?,
+        priority: WishlistPriority,
+        priceTry: Int?,
+        storeNote: String?,
+    ): Result<String> {
+        var docPath = "users/unknown/wishlist"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(250)
+            val cleanAuthor = author.trim().take(200).ifBlank { "Bilinmeyen Yazar" }
+            require(cleanTitle.isNotEmpty()) { "Kitap adı boş olamaz." }
+            val ref = db.collection("users").document(uid).collection("wishlist").document()
+            docPath = ref.path
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "bookId" to bookId?.takeIf { it.isNotBlank() }?.let { sanitizeBookId(it) },
+                "title" to cleanTitle,
+                "author" to cleanAuthor,
+                "coverUrl" to coverUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() },
+                "priority" to priority.key,
+                "priceTry" to priceTry?.takeIf { it in 0..100000 }?.toLong(),
+                "storeNote" to storeNote?.trim()?.take(300)?.takeIf { it.isNotBlank() },
+                "purchased" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            ref.set(payload).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleWishlistPurchased(itemId: String, purchased: Boolean): Result<Unit> {
+        var docPath = "users/unknown/wishlist/$itemId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("wishlist").document(itemId)
+            docPath = ref.path
+            ref.update(
+                mapOf(
+                    "purchased" to purchased,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWishlistItem(itemId: String): Result<Unit> {
+        var docPath = "users/unknown/wishlist/$itemId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("wishlist").document(itemId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }

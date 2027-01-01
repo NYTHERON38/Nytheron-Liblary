@@ -175,7 +175,7 @@ class ExploreViewModel(
     }
 
     fun fetchMetadataIfNeeded(bookId: String) {
-        if (bookId.startsWith("ab_") || _uiState.value.workMetadataCache.containsKey(bookId)) return
+        if (bookId.startsWith("ab_") || bookId.startsWith("gb_") || _uiState.value.workMetadataCache.containsKey(bookId)) return
         viewModelScope.launch {
             catalogRepository.fetchWorkMetadata(bookId)
                 .onSuccess { meta ->

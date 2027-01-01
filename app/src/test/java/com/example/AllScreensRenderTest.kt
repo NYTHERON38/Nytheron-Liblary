@@ -11,8 +11,13 @@ import com.example.data.model.ReadingSession
 import com.example.data.model.ReadingStatus
 import com.example.data.model.UiState
 import com.example.data.model.UserBook
+import com.example.data.model.VocabEntry
+import com.example.data.model.WishlistItem
+import com.example.data.model.WishlistPriority
 import com.example.data.model.computeReadingStats
+import com.example.data.model.estimateBookFinish
 import com.example.data.model.todayIsoDate
+import com.example.ui.components.ManualBookDialog
 import com.example.ui.screens.BarcodeScannerScreen
 import com.example.ui.screens.BookDetailScreen
 import com.example.ui.screens.ExploreScreen
@@ -20,9 +25,12 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QuotesScreen
 import com.example.ui.screens.ReadingTimerScreen
+import com.example.ui.screens.VocabularyScreen
+import com.example.ui.screens.WishlistScreen
 import com.example.ui.theme.KitaplikTheme
 import com.example.ui.viewmodel.ExploreUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -249,6 +257,86 @@ class AllScreensRenderTest {
         val summary = computeReadingStats(listOf(session), listOf(sampleUserBook))
         assertEquals(1, summary.currentStreak)
         assertEquals(15, summary.todayMinutes)
+        assertEquals(12, summary.todayPages)
         assertEquals(12, summary.totalSessionPages)
+        assertNotNull(summary.pagesPerHour)
+        assertEquals(48.0, summary.pagesPerHour ?: 0.0, 0.5)
+
+        val estimate = estimateBookFinish(
+            currentPage = 60,
+            totalPages = 160,
+            stats = summary,
+            dailyPageGoal = 25,
+        )
+        assertNotNull(estimate)
+        assertEquals(100, estimate?.remainingPages)
+        assertEquals(125, estimate?.estimatedMinutesLeft)
+    }
+
+    @Test
+    fun vocabularyScreen_rendersEntriesAndAddFab() {
+        val vocab = VocabEntry(
+            id = "v1",
+            userId = "u1",
+            word = "müteessir",
+            meaning = "Üzüntülü, etkilenmiş.",
+            exampleSentence = "Bu durumdan ziyadesiyle müteessir oldu.",
+            bookTitle = "Kürk Mantolu Madonna",
+            pageNumber = 84,
+        )
+        composeRule.setContent {
+            KitaplikTheme {
+                VocabularyScreen(
+                    vocabularyState = UiState.Success(listOf(vocab)),
+                    onBack = {},
+                    onAddWord = { _, _, _, _, _ -> },
+                    onDeleteWord = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("vocab_card_v1").assertExists()
+        composeRule.onNodeWithTag("vocab_add_fab").assertExists()
+    }
+
+    @Test
+    fun wishlistScreen_rendersBudgetAndItems() {
+        val item = WishlistItem(
+            id = "w1",
+            userId = "u1",
+            title = "İçimizdeki Şeytan",
+            author = "Sabahattin Ali",
+            priority = WishlistPriority.HIGH.key,
+            priceTry = 145,
+            purchased = false,
+        )
+        composeRule.setContent {
+            KitaplikTheme {
+                WishlistScreen(
+                    wishlistState = UiState.Success(listOf(item)),
+                    onBack = {},
+                    onAddItem = { _, _, _, _, _ -> },
+                    onTogglePurchased = {},
+                    onMoveToShelf = {},
+                    onDeleteItem = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("wishlist_card_w1").assertExists()
+        composeRule.onNodeWithTag("wishlist_add_fab").assertExists()
+    }
+
+    @Test
+    fun manualBookDialog_rendersInputs() {
+        composeRule.setContent {
+            KitaplikTheme {
+                ManualBookDialog(
+                    onDismiss = {},
+                    onConfirm = { _, _, _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("manual_book_title_input").assertExists()
+        composeRule.onNodeWithTag("manual_book_author_input").assertExists()
+        composeRule.onNodeWithTag("manual_book_save_button").assertExists()
     }
 }

@@ -32,6 +32,7 @@ data class OpenLibraryEditionDoc(
     @Json(name = "isbn") val isbn: List<String>? = null,
     @Json(name = "publish_year") val publishYear: List<Int>? = null,
     @Json(name = "number_of_pages") val numberOfPages: Int? = null,
+    @Json(name = "publisher") val publisher: List<String>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -47,6 +48,7 @@ data class OpenLibraryDoc(
     @Json(name = "number_of_pages_median") val numberOfPagesMedian: Int? = null,
     @Json(name = "isbn") val isbn: List<String>? = null,
     @Json(name = "language") val language: List<String>? = null,
+    @Json(name = "publisher") val publisher: List<String>? = null,
     @Json(name = "editions") val editions: OpenLibraryEditionsContainer? = null,
 )
 
@@ -74,9 +76,9 @@ interface OpenLibraryApi {
         const val BASE_URL = "https://openlibrary.org/"
         const val SEARCH_FIELDS =
             "key,title,author_name,first_publish_year,cover_i,subject,ratings_average,ratings_count," +
-                "number_of_pages_median,isbn,language," +
+                "number_of_pages_median,isbn,language,publisher," +
                 "editions,editions.key,editions.title,editions.language,editions.cover_i," +
-                "editions.isbn,editions.publish_year,editions.number_of_pages"
+                "editions.isbn,editions.publish_year,editions.number_of_pages,editions.publisher"
 
         fun coverMediumUrl(coverId: Long?): String? =
             coverId?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" }

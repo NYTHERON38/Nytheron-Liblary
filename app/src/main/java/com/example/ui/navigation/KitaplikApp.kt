@@ -49,12 +49,23 @@ import com.example.R
 import com.example.auth.createCredentialManagerSafely
 import com.example.auth.signOutUser
 import com.example.data.firebase.LibraryRepository
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import com.example.data.model.AppThemeMode
 import com.example.data.model.CatalogBook
 import com.example.data.model.ReadingList
 import com.example.data.model.ReadingStatus
 import com.example.data.model.UiState
-import com.example.data.model.AppThemeMode
+import com.example.data.model.computeReadingStats
+import com.example.data.model.sanitizeBookId
+import com.example.ui.components.ManualBookDialog
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.AuthorDetailScreen
 import com.example.ui.screens.BarcodeScannerScreen
 import com.example.ui.screens.BookDetailScreen
 import com.example.ui.screens.ExploreScreen
@@ -64,6 +75,9 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QuotesScreen
 import com.example.ui.screens.ReadingListDetailScreen
 import com.example.ui.screens.ReadingTimerScreen
+import com.example.ui.screens.VocabularyScreen
+import com.example.ui.screens.WishlistScreen
+import com.example.ui.utils.NetworkMonitor
 import kotlinx.coroutines.launch
 import com.example.ui.viewmodel.ExploreViewModel
 import com.example.ui.viewmodel.LibraryViewModel
@@ -185,6 +199,9 @@ fun KitaplikApp(
 private fun PublicCatalogHost(
     onRequestSignIn: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val isOnline by remember(context) { NetworkMonitor.observeOnlineState(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
     val exploreViewModel: ExploreViewModel = viewModel(
         key = "public_explore",
         factory = viewModelFactory {
@@ -193,9 +210,10 @@ private fun PublicCatalogHost(
     )
     val exploreState by exploreViewModel.uiState.collectAsStateWithLifecycle()
     var selectedBook by remember { mutableStateOf<CatalogBook?>(null) }
+    var selectedAuthor by remember { mutableStateOf<String?>(null) }
     var showScanner by remember { mutableStateOf(false) }
     var scannerError by remember { mutableStateOf<String?>(null) }
-    val isOverlayOpen = selectedBook != null || showScanner
+    val isOverlayOpen = selectedBook != null || selectedAuthor != null || showScanner
     val signInNotice = "Kişisel kitaplığınızı, listelerinizi, alıntılarınızı ve okuma istatistiklerinizi kaydetmek için Google hesabınızla giriş yapın."
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -258,71 +276,91 @@ private fun PublicCatalogHost(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    val activeBook = selectedBook
-                    when {
-                        showScanner -> BarcodeScannerScreen(
-                            isLookingUp = exploreState.isLookingUpIsbn,
-                            errorText = scannerError,
-                            onIsbnDetected = { code ->
-                                scannerError = null
-                                exploreViewModel.lookupIsbn(
-                                    isbn = code,
-                                    onFound = { foundBook ->
-                                        showScanner = false
-                                        selectedBook = foundBook
-                                    },
-                                    onNotFound = { msg -> scannerError = msg },
-                                )
-                            },
-                            onDismiss = {
-                                showScanner = false
-                                scannerError = null
-                            },
-                        )
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (!isOnline) {
+                        OfflineStatusBanner()
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        val activeBook = selectedBook
+                        val activeAuthor = selectedAuthor
+                        when {
+                            showScanner -> BarcodeScannerScreen(
+                                isLookingUp = exploreState.isLookingUpIsbn,
+                                errorText = scannerError,
+                                onIsbnDetected = { code ->
+                                    scannerError = null
+                                    exploreViewModel.lookupIsbn(
+                                        isbn = code,
+                                        onFound = { foundBook ->
+                                            showScanner = false
+                                            selectedBook = foundBook
+                                        },
+                                        onNotFound = { msg -> scannerError = msg },
+                                    )
+                                },
+                                onDismiss = {
+                                    showScanner = false
+                                    scannerError = null
+                                },
+                            )
 
-                        activeBook != null -> BookDetailScreen(
-                            book = activeBook,
-                            userBook = null,
-                            currentUserId = "",
-                            readingLists = emptyList(),
-                            reviewsState = UiState.Success(emptyList()),
-                            workMetadata = exploreState.workMetadataCache[activeBook.bookId],
-                            onBack = { selectedBook = null },
-                            onFetchMetadata = { exploreViewModel.fetchMetadataIfNeeded(activeBook.bookId) },
-                            onObserveReviews = {},
-                            onSelectStatus = { onRequestSignIn(signInNotice) },
-                            onSetRating = { onRequestSignIn(signInNotice) },
-                            onToggleFavorite = { onRequestSignIn(signInNotice) },
-                            onUpdateProgress = { _, _ -> onRequestSignIn(signInNotice) },
-                            onSaveNotes = { onRequestSignIn(signInNotice) },
-                            onRemoveFromShelf = { onRequestSignIn(signInNotice) },
-                            onToggleBookInList = { onRequestSignIn(signInNotice) },
-                            onCreateList = { _, _, _ -> onRequestSignIn(signInNotice) },
-                            onSaveReview = { _, _, _ -> onRequestSignIn(signInNotice) },
-                            onDeleteReview = { onRequestSignIn(signInNotice) },
-                            onAddQuote = { _, _, _ -> onRequestSignIn(signInNotice) },
-                            onStartTimer = { onRequestSignIn(signInNotice) },
-                        )
+                            activeAuthor != null -> AuthorDetailScreen(
+                                authorName = activeAuthor,
+                                userBooks = emptyList(),
+                                onBack = { selectedAuthor = null },
+                                onBookClick = {
+                                    selectedAuthor = null
+                                    selectedBook = it
+                                },
+                                onQuickBookmark = { onRequestSignIn(signInNotice) },
+                            )
 
-                        else -> ExploreScreen(
-                            uiState = exploreState,
-                            userBooksMap = emptyMap(),
-                            onQueryChange = exploreViewModel::onQueryChange,
-                            onSubmitSearch = exploreViewModel::submitSearchNow,
-                            onClearSearch = exploreViewModel::clearSearch,
-                            onSelectCategory = exploreViewModel::selectCategory,
-                            onUpdateFilters = exploreViewModel::updateFilters,
-                            onResetFilters = exploreViewModel::resetFilters,
-                            onOpenScanner = {
-                                scannerError = null
-                                showScanner = true
-                            },
-                            onRefresh = exploreViewModel::refresh,
-                            onLoadMore = exploreViewModel::loadMore,
-                            onBookClick = { selectedBook = it },
-                            onQuickBookmark = { onRequestSignIn(signInNotice) },
-                        )
+                            activeBook != null -> BookDetailScreen(
+                                book = activeBook,
+                                userBook = null,
+                                currentUserId = "",
+                                readingLists = emptyList(),
+                                reviewsState = UiState.Success(emptyList()),
+                                workMetadata = exploreState.workMetadataCache[activeBook.bookId],
+                                onBack = { selectedBook = null },
+                                onFetchMetadata = { exploreViewModel.fetchMetadataIfNeeded(activeBook.bookId) },
+                                onObserveReviews = {},
+                                onSelectStatus = { onRequestSignIn(signInNotice) },
+                                onSetRating = { onRequestSignIn(signInNotice) },
+                                onToggleFavorite = { onRequestSignIn(signInNotice) },
+                                onUpdateProgress = { _, _ -> onRequestSignIn(signInNotice) },
+                                onSaveNotes = { onRequestSignIn(signInNotice) },
+                                onRemoveFromShelf = { onRequestSignIn(signInNotice) },
+                                onToggleBookInList = { onRequestSignIn(signInNotice) },
+                                onCreateList = { _, _, _ -> onRequestSignIn(signInNotice) },
+                                onSaveReview = { _, _, _ -> onRequestSignIn(signInNotice) },
+                                onDeleteReview = { onRequestSignIn(signInNotice) },
+                                onAddQuote = { _, _, _ -> onRequestSignIn(signInNotice) },
+                                onStartTimer = { onRequestSignIn(signInNotice) },
+                                onAuthorClick = { author -> selectedAuthor = author },
+                                onAddVocab = { _, _, _, _ -> onRequestSignIn(signInNotice) },
+                                onAddToWishlist = { _, _, _ -> onRequestSignIn(signInNotice) },
+                            )
+
+                            else -> ExploreScreen(
+                                uiState = exploreState,
+                                userBooksMap = emptyMap(),
+                                onQueryChange = exploreViewModel::onQueryChange,
+                                onSubmitSearch = exploreViewModel::submitSearchNow,
+                                onClearSearch = exploreViewModel::clearSearch,
+                                onSelectCategory = exploreViewModel::selectCategory,
+                                onUpdateFilters = exploreViewModel::updateFilters,
+                                onResetFilters = exploreViewModel::resetFilters,
+                                onOpenScanner = {
+                                    scannerError = null
+                                    showScanner = true
+                                },
+                                onRefresh = exploreViewModel::refresh,
+                                onLoadMore = exploreViewModel::loadMore,
+                                onBookClick = { selectedBook = it },
+                                onQuickBookmark = { onRequestSignIn(signInNotice) },
+                            )
+                        }
                     }
                 }
             }
@@ -380,6 +418,8 @@ private fun AuthenticatedKitaplikHost(
         },
     )
 
+    val isOnline by remember(context) { NetworkMonitor.observeOnlineState(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
     val exploreState by exploreViewModel.uiState.collectAsStateWithLifecycle()
     val profileState by libraryViewModel.profileState.collectAsStateWithLifecycle()
     val booksState by libraryViewModel.booksState.collectAsStateWithLifecycle()
@@ -387,6 +427,9 @@ private fun AuthenticatedKitaplikHost(
     val myReviewsState by libraryViewModel.myReviewsState.collectAsStateWithLifecycle()
     val quotesState by libraryViewModel.quotesState.collectAsStateWithLifecycle()
     val sessionsState by libraryViewModel.sessionsState.collectAsStateWithLifecycle()
+    val readingNotesState by libraryViewModel.readingNotesState.collectAsStateWithLifecycle()
+    val vocabularyState by libraryViewModel.vocabularyState.collectAsStateWithLifecycle()
+    val wishlistState by libraryViewModel.wishlistState.collectAsStateWithLifecycle()
     val activeBookReviewsState by libraryViewModel.activeBookReviewsState.collectAsStateWithLifecycle()
 
     LaunchedEffect(libraryViewModel) {
@@ -401,17 +444,29 @@ private fun AuthenticatedKitaplikHost(
     }
     val readingLists = (listsState as? UiState.Success)?.data.orEmpty()
     val quotesCount = (quotesState as? UiState.Success)?.data?.size ?: 0
+    val vocabCount = (vocabularyState as? UiState.Success)?.data?.size ?: 0
+    val wishlistCount = (wishlistState as? UiState.Success)?.data?.count { !it.purchased } ?: 0
     val sessionsList = (sessionsState as? UiState.Success)?.data.orEmpty()
+    val allPageNotes = (readingNotesState as? UiState.Success)?.data.orEmpty()
+    val readingStats = remember(sessionsList, userBooksList) {
+        computeReadingStats(sessionsList, userBooksList)
+    }
+    val dailyPageGoal = ((profileState as? UiState.Success)?.data?.dailyPageGoal ?: 25L).toInt().coerceIn(1, 1000)
 
     var currentTab by remember { mutableStateOf(KitaplikTab.EXPLORE) }
     var selectedBook by remember { mutableStateOf<CatalogBook?>(null) }
+    var selectedAuthor by remember { mutableStateOf<String?>(null) }
     var selectedListId by remember { mutableStateOf<String?>(null) }
     var showScanner by remember { mutableStateOf(false) }
     var scannerError by remember { mutableStateOf<String?>(null) }
     var showQuotes by remember { mutableStateOf(false) }
+    var showVocabulary by remember { mutableStateOf(false) }
+    var showWishlist by remember { mutableStateOf(false) }
+    var showManualBookDialog by remember { mutableStateOf(false) }
     var timerBook by remember { mutableStateOf<CatalogBook?>(null) }
     val selectedList: ReadingList? = selectedListId?.let { id -> readingLists.firstOrNull { it.id == id } }
-    val isOverlayOpen = selectedBook != null || selectedList != null || showScanner || showQuotes || timerBook != null
+    val isOverlayOpen = selectedBook != null || selectedAuthor != null || selectedList != null ||
+        showScanner || showQuotes || showVocabulary || showWishlist || timerBook != null
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -471,185 +526,357 @@ private fun AuthenticatedKitaplikHost(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    val activeTimerBook = timerBook
-                    val activeSelectedBook = selectedBook
-                    when {
-                        activeTimerBook != null -> {
-                            ReadingTimerScreen(
-                                book = activeTimerBook,
-                                userBook = userBooksMap[activeTimerBook.bookId],
-                                onBack = { timerBook = null },
-                                onSaveSession = { durationSec, newPage, delta ->
-                                    libraryViewModel.logReadingSession(
-                                        book = activeTimerBook,
-                                        durationSeconds = durationSec,
-                                        newCurrentPage = newPage,
-                                        pagesReadOverride = delta,
-                                    )
-                                },
-                            )
-                        }
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (!isOnline) {
+                        OfflineStatusBanner()
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        val activeTimerBook = timerBook
+                        val activeSelectedBook = selectedBook
+                        val activeAuthor = selectedAuthor
+                        when {
+                            activeTimerBook != null -> {
+                                ReadingTimerScreen(
+                                    book = activeTimerBook,
+                                    userBook = userBooksMap[activeTimerBook.bookId],
+                                    onBack = { timerBook = null },
+                                    onSaveSession = { durationSec, newPage, delta ->
+                                        libraryViewModel.logReadingSession(
+                                            book = activeTimerBook,
+                                            durationSeconds = durationSec,
+                                            newCurrentPage = newPage,
+                                            pagesReadOverride = delta,
+                                        )
+                                    },
+                                )
+                            }
 
-                        showScanner -> {
-                            BarcodeScannerScreen(
-                                isLookingUp = exploreState.isLookingUpIsbn,
-                                errorText = scannerError,
-                                onIsbnDetected = { code ->
-                                    scannerError = null
-                                    exploreViewModel.lookupIsbn(
-                                        isbn = code,
-                                        onFound = { foundBook ->
-                                            showScanner = false
-                                            selectedBook = foundBook
-                                        },
-                                        onNotFound = { msg ->
-                                            scannerError = msg
-                                        },
-                                    )
-                                },
-                                onDismiss = {
-                                    showScanner = false
-                                    scannerError = null
-                                },
-                            )
-                        }
+                            showScanner -> {
+                                BarcodeScannerScreen(
+                                    isLookingUp = exploreState.isLookingUpIsbn,
+                                    errorText = scannerError,
+                                    onIsbnDetected = { code ->
+                                        scannerError = null
+                                        exploreViewModel.lookupIsbn(
+                                            isbn = code,
+                                            onFound = { foundBook ->
+                                                showScanner = false
+                                                selectedBook = foundBook
+                                            },
+                                            onNotFound = { msg ->
+                                                scannerError = msg
+                                            },
+                                        )
+                                    },
+                                    onDismiss = {
+                                        showScanner = false
+                                        scannerError = null
+                                    },
+                                )
+                            }
 
-                        showQuotes -> {
-                            QuotesScreen(
-                                quotesState = quotesState,
-                                onBack = { showQuotes = false },
-                                onChangeTheme = libraryViewModel::updateQuoteTheme,
-                                onDeleteQuote = libraryViewModel::deleteQuote,
-                                onOpenBook = { book ->
-                                    showQuotes = false
-                                    selectedBook = book
-                                },
-                                onNotify = { msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                },
-                            )
-                        }
-
-                        activeSelectedBook != null -> {
-                            BookDetailScreen(
-                                book = activeSelectedBook,
-                                userBook = userBooksMap[activeSelectedBook.bookId],
-                                currentUserId = user.uid,
-                                readingLists = readingLists,
-                                reviewsState = activeBookReviewsState,
-                                workMetadata = exploreState.workMetadataCache[activeSelectedBook.bookId],
-                                onBack = { selectedBook = null },
-                                onFetchMetadata = { exploreViewModel.fetchMetadataIfNeeded(activeSelectedBook.bookId) },
-                                onObserveReviews = { libraryViewModel.observeReviewsForBook(activeSelectedBook.bookId) },
-                                onSelectStatus = { status -> libraryViewModel.setBookStatus(activeSelectedBook, status) },
-                                onSetRating = { rating -> libraryViewModel.setBookRating(activeSelectedBook, rating) },
-                                onToggleFavorite = { libraryViewModel.toggleFavorite(activeSelectedBook) },
-                                onUpdateProgress = { cur, tot -> libraryViewModel.updateProgress(activeSelectedBook.bookId, cur, tot) },
-                                onSaveNotes = { notes -> libraryViewModel.saveNotes(activeSelectedBook.bookId, notes) },
-                                onRemoveFromShelf = {
-                                    libraryViewModel.removeBook(activeSelectedBook.bookId)
-                                },
-                                onToggleBookInList = { list -> libraryViewModel.toggleBookInList(list, activeSelectedBook) },
-                                onCreateList = { name, desc, color -> libraryViewModel.createList(name, desc, color) },
-                                onSaveReview = { rating, comment, spoiler ->
-                                    libraryViewModel.saveReview(activeSelectedBook, rating, comment, spoiler)
-                                },
-                                onDeleteReview = { reviewId -> libraryViewModel.deleteReview(reviewId) },
-                                onAddQuote = { text, page, theme ->
-                                    libraryViewModel.addQuote(activeSelectedBook, text, page, theme)
-                                },
-                                onStartTimer = { timerBook = activeSelectedBook },
-                            )
-                        }
-
-                        selectedList != null -> {
-                            ReadingListDetailScreen(
-                                list = selectedList,
-                                userBooksMap = userBooksMap,
-                                onBack = { selectedListId = null },
-                                onBookClick = { selectedBook = it },
-                                onRemoveFromList = { list, book -> libraryViewModel.toggleBookInList(list, book) },
-                                onGoExplore = {
-                                    selectedListId = null
-                                    currentTab = KitaplikTab.EXPLORE
-                                },
-                            )
-                        }
-
-                        else -> when (currentTab) {
-                            KitaplikTab.EXPLORE -> ExploreScreen(
-                                uiState = exploreState,
-                                userBooksMap = userBooksMap,
-                                onQueryChange = exploreViewModel::onQueryChange,
-                                onSubmitSearch = exploreViewModel::submitSearchNow,
-                                onClearSearch = exploreViewModel::clearSearch,
-                                onSelectCategory = exploreViewModel::selectCategory,
-                                onUpdateFilters = exploreViewModel::updateFilters,
-                                onResetFilters = exploreViewModel::resetFilters,
-                                onOpenScanner = {
-                                    scannerError = null
-                                    showScanner = true
-                                },
-                                onRefresh = exploreViewModel::refresh,
-                                onLoadMore = exploreViewModel::loadMore,
-                                onBookClick = { selectedBook = it },
-                                onQuickBookmark = { book ->
-                                    val existing = userBooksMap[book.bookId]
-                                    if (existing == null) {
-                                        libraryViewModel.setBookStatus(book, ReadingStatus.WANT_TO_READ)
-                                    } else {
+                            showQuotes -> {
+                                QuotesScreen(
+                                    quotesState = quotesState,
+                                    onBack = { showQuotes = false },
+                                    onChangeTheme = libraryViewModel::updateQuoteTheme,
+                                    onDeleteQuote = libraryViewModel::deleteQuote,
+                                    onOpenBook = { book ->
+                                        showQuotes = false
                                         selectedBook = book
-                                    }
-                                },
-                            )
+                                    },
+                                    onNotify = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                )
+                            }
 
-                            KitaplikTab.LIBRARY -> LibraryScreen(
-                                booksState = booksState,
-                                quotesCount = quotesCount,
-                                onBookClick = { selectedBook = it },
-                                onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
-                                onOpenQuotes = { showQuotes = true },
-                                onStartTimer = { book -> timerBook = book },
-                                onGoExplore = { currentTab = KitaplikTab.EXPLORE },
-                            )
+                            showVocabulary -> {
+                                VocabularyScreen(
+                                    vocabularyState = vocabularyState,
+                                    onBack = { showVocabulary = false },
+                                    onAddWord = { word, meaning, example, bookTitle, page ->
+                                        libraryViewModel.addVocabEntry(
+                                            word = word,
+                                            meaning = meaning,
+                                            exampleSentence = example,
+                                            bookId = null,
+                                            bookTitle = bookTitle,
+                                            pageNumber = page,
+                                        )
+                                    },
+                                    onDeleteWord = libraryViewModel::deleteVocabEntry,
+                                )
+                            }
 
-                            KitaplikTab.LISTS -> ListsScreen(
-                                listsState = listsState,
-                                userBooksMap = userBooksMap,
-                                onCreateList = libraryViewModel::createList,
-                                onUpdateList = libraryViewModel::updateList,
-                                onDeleteList = libraryViewModel::deleteList,
-                                onOpenList = { selectedListId = it.id },
-                            )
+                            showWishlist -> {
+                                WishlistScreen(
+                                    wishlistState = wishlistState,
+                                    onBack = { showWishlist = false },
+                                    onAddItem = { title, author, priority, priceTry, storeNote ->
+                                        libraryViewModel.addWishlistItem(
+                                            title = title,
+                                            author = author,
+                                            bookId = null,
+                                            coverUrl = null,
+                                            priority = priority,
+                                            priceTry = priceTry,
+                                            storeNote = storeNote,
+                                        )
+                                    },
+                                    onTogglePurchased = libraryViewModel::toggleWishlistPurchased,
+                                    onMoveToShelf = { book ->
+                                        libraryViewModel.setBookStatus(book, ReadingStatus.WANT_TO_READ)
+                                    },
+                                    onDeleteItem = libraryViewModel::deleteWishlistItem,
+                                )
+                            }
 
-                            KitaplikTab.PROFILE -> ProfileScreen(
-                                profileState = profileState,
-                                booksState = booksState,
-                                myReviewsState = myReviewsState,
-                                readingSessions = sessionsList,
-                                quotesCount = quotesCount,
-                                themeMode = themeMode,
-                                onThemeModeChange = onThemeModeChange,
-                                onOpenQuotes = { showQuotes = true },
-                                fallbackName = user.displayName.orEmpty(),
-                                fallbackEmail = user.email.orEmpty(),
-                                fallbackPhotoUrl = user.photoUrl?.toString(),
-                                onUpdateGoal = libraryViewModel::updateReadingGoal,
-                                onUpdateDisplayName = libraryViewModel::updateDisplayName,
-                                onOpenBookFromReview = { selectedBook = it },
-                                onSignOut = {
-                                    signOutUser(
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                        onSignOutComplete = onSignedOut,
-                                    )
-                                },
-                            )
+                            activeAuthor != null -> {
+                                AuthorDetailScreen(
+                                    authorName = activeAuthor,
+                                    userBooks = userBooksList,
+                                    onBack = { selectedAuthor = null },
+                                    onBookClick = { book ->
+                                        selectedAuthor = null
+                                        selectedBook = book
+                                    },
+                                    onQuickBookmark = { book ->
+                                        val existing = userBooksMap[book.bookId]
+                                        if (existing == null) {
+                                            libraryViewModel.setBookStatus(book, ReadingStatus.WANT_TO_READ)
+                                        } else {
+                                            selectedAuthor = null
+                                            selectedBook = book
+                                        }
+                                    },
+                                )
+                            }
+
+                            activeSelectedBook != null -> {
+                                val cleanBookId = sanitizeBookId(activeSelectedBook.bookId)
+                                val bookPageNotes = remember(allPageNotes, cleanBookId) {
+                                    allPageNotes.filter { it.bookId == cleanBookId }
+                                }
+                                BookDetailScreen(
+                                    book = activeSelectedBook,
+                                    userBook = userBooksMap[cleanBookId] ?: userBooksMap[activeSelectedBook.bookId],
+                                    currentUserId = user.uid,
+                                    readingLists = readingLists,
+                                    reviewsState = activeBookReviewsState,
+                                    workMetadata = exploreState.workMetadataCache[activeSelectedBook.bookId],
+                                    onBack = { selectedBook = null },
+                                    onFetchMetadata = { exploreViewModel.fetchMetadataIfNeeded(activeSelectedBook.bookId) },
+                                    onObserveReviews = { libraryViewModel.observeReviewsForBook(activeSelectedBook.bookId) },
+                                    onSelectStatus = { status -> libraryViewModel.setBookStatus(activeSelectedBook, status) },
+                                    onSetRating = { rating -> libraryViewModel.setBookRating(activeSelectedBook, rating) },
+                                    onToggleFavorite = { libraryViewModel.toggleFavorite(activeSelectedBook) },
+                                    onUpdateProgress = { cur, tot -> libraryViewModel.updateProgress(activeSelectedBook.bookId, cur, tot) },
+                                    onSaveNotes = { notes -> libraryViewModel.saveNotes(activeSelectedBook.bookId, notes) },
+                                    onRemoveFromShelf = {
+                                        libraryViewModel.removeBook(activeSelectedBook.bookId)
+                                    },
+                                    onToggleBookInList = { list -> libraryViewModel.toggleBookInList(list, activeSelectedBook) },
+                                    onCreateList = { name, desc, color -> libraryViewModel.createList(name, desc, color) },
+                                    onSaveReview = { rating, comment, spoiler ->
+                                        libraryViewModel.saveReview(activeSelectedBook, rating, comment, spoiler)
+                                    },
+                                    onDeleteReview = { reviewId -> libraryViewModel.deleteReview(reviewId) },
+                                    onAddQuote = { text, page, theme ->
+                                        libraryViewModel.addQuote(activeSelectedBook, text, page, theme)
+                                    },
+                                    onStartTimer = { timerBook = activeSelectedBook },
+                                    allUserBooks = userBooksList,
+                                    pageNotes = bookPageNotes,
+                                    readingStats = readingStats,
+                                    dailyPageGoal = dailyPageGoal,
+                                    onAuthorClick = { author -> selectedAuthor = author },
+                                    onOpenBook = { sibling -> selectedBook = sibling },
+                                    onUpdateSubRatings = { pacing, plot, style ->
+                                        libraryViewModel.updateBookSubRatings(activeSelectedBook, pacing, plot, style)
+                                    },
+                                    onUpdateDatesAndReread = { start, finish, reread ->
+                                        libraryViewModel.updateBookDatesAndReread(activeSelectedBook.bookId, start, finish, reread)
+                                    },
+                                    onUpdateSeries = { seriesName, seriesOrder ->
+                                        libraryViewModel.updateBookSeries(activeSelectedBook.bookId, seriesName, seriesOrder)
+                                    },
+                                    onAddPageNote = { text, page ->
+                                        libraryViewModel.addReadingNote(activeSelectedBook, text, page)
+                                    },
+                                    onDeletePageNote = libraryViewModel::deleteReadingNote,
+                                    onAddVocab = { word, meaning, example, page ->
+                                        libraryViewModel.addVocabEntry(
+                                            word = word,
+                                            meaning = meaning,
+                                            exampleSentence = example,
+                                            bookId = activeSelectedBook.bookId,
+                                            bookTitle = activeSelectedBook.title,
+                                            pageNumber = page,
+                                        )
+                                    },
+                                    onAddToWishlist = { priority, priceTry, storeNote ->
+                                        libraryViewModel.addWishlistItem(
+                                            title = activeSelectedBook.title,
+                                            author = activeSelectedBook.author,
+                                            bookId = activeSelectedBook.bookId,
+                                            coverUrl = activeSelectedBook.coverUrl,
+                                            priority = priority,
+                                            priceTry = priceTry,
+                                            storeNote = storeNote,
+                                        )
+                                    },
+                                )
+                            }
+
+                            selectedList != null -> {
+                                ReadingListDetailScreen(
+                                    list = selectedList,
+                                    userBooksMap = userBooksMap,
+                                    onBack = { selectedListId = null },
+                                    onBookClick = { selectedBook = it },
+                                    onRemoveFromList = { list, book -> libraryViewModel.toggleBookInList(list, book) },
+                                    onGoExplore = {
+                                        selectedListId = null
+                                        currentTab = KitaplikTab.EXPLORE
+                                    },
+                                )
+                            }
+
+                            else -> when (currentTab) {
+                                KitaplikTab.EXPLORE -> ExploreScreen(
+                                    uiState = exploreState,
+                                    userBooksMap = userBooksMap,
+                                    onQueryChange = exploreViewModel::onQueryChange,
+                                    onSubmitSearch = exploreViewModel::submitSearchNow,
+                                    onClearSearch = exploreViewModel::clearSearch,
+                                    onSelectCategory = exploreViewModel::selectCategory,
+                                    onUpdateFilters = exploreViewModel::updateFilters,
+                                    onResetFilters = exploreViewModel::resetFilters,
+                                    onOpenScanner = {
+                                        scannerError = null
+                                        showScanner = true
+                                    },
+                                    onRefresh = exploreViewModel::refresh,
+                                    onLoadMore = exploreViewModel::loadMore,
+                                    onBookClick = { selectedBook = it },
+                                    onQuickBookmark = { book ->
+                                        val existing = userBooksMap[book.bookId]
+                                        if (existing == null) {
+                                            libraryViewModel.setBookStatus(book, ReadingStatus.WANT_TO_READ)
+                                        } else {
+                                            selectedBook = book
+                                        }
+                                    },
+                                )
+
+                                KitaplikTab.LIBRARY -> LibraryScreen(
+                                    booksState = booksState,
+                                    quotesCount = quotesCount,
+                                    vocabCount = vocabCount,
+                                    wishlistCount = wishlistCount,
+                                    onBookClick = { selectedBook = it },
+                                    onToggleFavorite = { libraryViewModel.toggleFavorite(it) },
+                                    onOpenQuotes = { showQuotes = true },
+                                    onOpenVocabulary = { showVocabulary = true },
+                                    onOpenWishlist = { showWishlist = true },
+                                    onOpenManualAdd = { showManualBookDialog = true },
+                                    onStartTimer = { book -> timerBook = book },
+                                    onGoExplore = { currentTab = KitaplikTab.EXPLORE },
+                                )
+
+                                KitaplikTab.LISTS -> ListsScreen(
+                                    listsState = listsState,
+                                    userBooksMap = userBooksMap,
+                                    onCreateList = libraryViewModel::createList,
+                                    onUpdateList = libraryViewModel::updateList,
+                                    onDeleteList = libraryViewModel::deleteList,
+                                    onOpenList = { selectedListId = it.id },
+                                )
+
+                                KitaplikTab.PROFILE -> ProfileScreen(
+                                    profileState = profileState,
+                                    booksState = booksState,
+                                    myReviewsState = myReviewsState,
+                                    readingSessions = sessionsList,
+                                    quotesCount = quotesCount,
+                                    vocabCount = vocabCount,
+                                    wishlistCount = wishlistCount,
+                                    themeMode = themeMode,
+                                    onThemeModeChange = onThemeModeChange,
+                                    onOpenQuotes = { showQuotes = true },
+                                    onOpenVocabulary = { showVocabulary = true },
+                                    onOpenWishlist = { showWishlist = true },
+                                    fallbackName = user.displayName.orEmpty(),
+                                    fallbackEmail = user.email.orEmpty(),
+                                    fallbackPhotoUrl = user.photoUrl?.toString(),
+                                    onUpdateGoal = libraryViewModel::updateReadingGoal,
+                                    onUpdateDailyGoals = libraryViewModel::updateDailyGoals,
+                                    onUpdateDisplayName = libraryViewModel::updateDisplayName,
+                                    onOpenBookFromReview = { selectedBook = it },
+                                    onSignOut = {
+                                        signOutUser(
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onSignOutComplete = onSignedOut,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    if (showManualBookDialog) {
+        ManualBookDialog(
+            onDismiss = { showManualBookDialog = false },
+            onConfirm = { title, author, pages, year, isbn, series, order, cover, status ->
+                libraryViewModel.addManualBook(
+                    title = title,
+                    author = author,
+                    pageCount = pages,
+                    publishYear = year,
+                    isbn = isbn,
+                    seriesName = series,
+                    seriesOrder = order,
+                    coverUrl = cover,
+                    status = status,
+                )
+                showManualBookDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun OfflineStatusBanner() {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("offline_status_banner"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WifiOff,
+                contentDescription = "İnternet bağlantısı yok",
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "Çevrimdışı • İnternet araması ve bulut eşitleme bağlantı gelince devam eder.",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
         }
     }
 }

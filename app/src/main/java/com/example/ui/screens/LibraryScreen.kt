@@ -19,14 +19,18 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -78,6 +82,11 @@ fun LibraryScreen(
     onOpenQuotes: () -> Unit,
     onStartTimer: (CatalogBook) -> Unit,
     onGoExplore: () -> Unit,
+    vocabCount: Int = 0,
+    wishlistCount: Int = 0,
+    onOpenVocabulary: () -> Unit = {},
+    onOpenWishlist: () -> Unit = {},
+    onOpenManualAdd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedFilter by remember { mutableStateOf(ShelfFilter.ALL) }
@@ -109,22 +118,38 @@ fun LibraryScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item(key = "header") {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(top = 18.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "Kitaplığım",
-                    style = MaterialTheme.typography.displayMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "Kişisel raflarınız, okuma ilerlemeniz ve puanlarınız",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Kitaplığım",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "Raflarınız, serileriniz ve okuma ilerlemeniz",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = onOpenManualAdd,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("library_manual_add_button"),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Manuel Ekle", maxLines = 1)
+                }
             }
         }
 
@@ -205,6 +230,22 @@ fun LibraryScreen(
                                 label = if (quotesCount > 0) "Alıntılar ($quotesCount)" else "Alıntı Defteri",
                                 onClick = onOpenQuotes,
                                 testTag = "library_quotes_shortcut",
+                            )
+                        }
+                        item(key = "sc_vocab") {
+                            QuickShortcutPill(
+                                icon = Icons.Rounded.Translate,
+                                label = if (vocabCount > 0) "Kelimeler ($vocabCount)" else "Kelime Defteri",
+                                onClick = onOpenVocabulary,
+                                testTag = "library_vocab_shortcut",
+                            )
+                        }
+                        item(key = "sc_wishlist") {
+                            QuickShortcutPill(
+                                icon = Icons.Rounded.ShoppingBag,
+                                label = if (wishlistCount > 0) "Alınacaklar ($wishlistCount)" else "Alınacaklar",
+                                onClick = onOpenWishlist,
+                                testTag = "library_wishlist_shortcut",
                             )
                         }
                         val readingCandidate = allBooks.firstOrNull { it.readingStatus == ReadingStatus.READING }
@@ -447,6 +488,24 @@ private fun ShelfBookCard(
                             )
                         }
                     }
+                    if (userBook.rereadCount > 0L) {
+                        Text(
+                            text = "${userBook.rereadCount + 1}. okuma",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                }
+                if (!userBook.seriesName.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val ord = userBook.seriesOrder?.takeIf { it > 0L }?.let { " #$it" }.orEmpty()
+                    Text(
+                        text = "Seri: ${userBook.seriesName}$ord",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (userBook.readingStatus == ReadingStatus.READING && (userBook.pageCount ?: 0L) > 0L) {
                     Spacer(modifier = Modifier.height(8.dp))

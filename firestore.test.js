@@ -331,3 +331,161 @@ test("Quotes & reading sessions: owner-only CRUD, strict validation, cross-user 
   await assertFails(sessionRef.update({ pagesRead: 99 }));
   await assertSucceeds(sessionRef.delete());
 });
+
+test("Extended UserProfile daily goals & UserBook series/dates/reread/sub-ratings", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 4000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Ayşe Okur",
+      readingGoal: 24,
+      dailyPageGoal: 30,
+      dailyMinuteGoal: 25,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      dailyPageGoal: 40,
+      dailyMinuteGoal: 35,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      dailyPageGoal: 0,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  const manualRef = aliceDb.collection("users").doc(ALICE_UID).collection("books").doc("manual_1700000001");
+  await assertSucceeds(
+    manualRef.set({
+      userId: ALICE_UID,
+      bookId: "manual_1700000001",
+      title: "Özel Baskı Roman",
+      author: "Murat Ekşi",
+      isbn: "9786051234567",
+      manualEntry: true,
+      publishYear: 2024,
+      pageCount: 312,
+      status: "reading",
+      currentPage: 50,
+      rating: 4,
+      pacingRating: 5,
+      plotRating: 4,
+      styleRating: 4,
+      seriesName: "Gece Serisi",
+      seriesOrder: 1,
+      startedDate: "2027-01-01",
+      finishedDate: "",
+      rereadCount: 0,
+      favorite: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    manualRef.update({
+      finishedDate: "2027-01-10",
+      rereadCount: 2,
+      pacingRating: 5,
+      plotRating: 5,
+      styleRating: 4,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Invalid date format denied
+  await assertFails(
+    manualRef.update({
+      startedDate: "01/01/2027",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Sub-rating out of bounds denied
+  await assertFails(
+    manualRef.update({
+      pacingRating: 6,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Page reading notes, vocabulary notebook & wishlist: owner-only CRUD and validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // 1. Page Reading Notes
+  const noteRef = aliceDb.collection("users").doc(ALICE_UID).collection("readingNotes").doc("note_1");
+  await assertSucceeds(
+    noteRef.set({
+      userId: ALICE_UID,
+      bookId: "OL45804W",
+      bookTitle: "Kürk Mantolu Madonna",
+      text: "Raif Efendi'nin Berlin günlüğü burada başlıyor.",
+      pageNumber: 54,
+      noteDate: "2027-01-01",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("readingNotes").get());
+  await assertSucceeds(noteRef.update({ text: "Güncellenmiş sayfa notu.", pageNumber: 56, updatedAt: new Date(Date.now() - 500) }));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("readingNotes").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("readingNotes").get());
+  await assertSucceeds(noteRef.delete());
+
+  // 2. Vocabulary Notebook
+  const vocabRef = aliceDb.collection("users").doc(ALICE_UID).collection("vocabulary").doc("word_1");
+  await assertSucceeds(
+    vocabRef.set({
+      userId: ALICE_UID,
+      word: "müteessir",
+      meaning: "Üzüntülü, kederli, etkilenmiş.",
+      exampleSentence: "Bu haberden ziyadesiyle müteessir oldu.",
+      bookId: "OL45804W",
+      bookTitle: "Kürk Mantolu Madonna",
+      pageNumber: 88,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("vocabulary").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("vocabulary").get());
+  await assertFails(vocabRef.update({ word: "", updatedAt: new Date(Date.now() - 500) }));
+  await assertSucceeds(vocabRef.delete());
+
+  // 3. Wishlist (Priority & Budget)
+  const wishRef = aliceDb.collection("users").doc(ALICE_UID).collection("wishlist").doc("wish_1");
+  await assertSucceeds(
+    wishRef.set({
+      userId: ALICE_UID,
+      bookId: "OL45804W",
+      title: "İçimizdeki Şeytan",
+      author: "Sabahattin Ali",
+      priority: "high",
+      priceTry: 145,
+      storeNote: "Yapı Kredi ciltli baskı",
+      purchased: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("wishlist").get());
+  await assertSucceeds(wishRef.update({ purchased: true, priceTry: 130, updatedAt: new Date(Date.now() - 500) }));
+  await assertFails(wishRef.update({ priority: "urgent", updatedAt: new Date(Date.now() - 500) }));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("wishlist").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("wishlist").get());
+  await assertSucceeds(wishRef.delete());
+});
+

@@ -1,0 +1,6 @@
+{
+  "name": "Nytheron Library",
+  "description": "İnternet üzerinden kitap keşfedin, okuma listelerinizi yönetin, puan verin ve yorumlarınızı paylaşın.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

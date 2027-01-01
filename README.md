@@ -1,11 +1,12 @@
-<div align="center">
+# Nytheron Library
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Dünya ve Türk yazarlarının yalnızca Türkçe baskılarını keşfetmenizi, kişisel kitaplığınızı, okuma listelerinizi, alıntılarınızı ve okuma istatistiklerinizi yönetmenizi sağlayan Android uygulaması.
 
-  <h1>Built with AI Studio</h2>
+## Telefondan Hazır APK Nasıl İndirilir?
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+1. Projeyi AI Studio üzerinden GitHub'a gönderdiğinizde **Actions** sekmesinde `Build Nytheron Library Debug APK` derlemesi otomatik olarak başlar (yaklaşık 2–4 dakika sürer).
+2. Derleme yeşil tik ile tamamlandığında bu deponun **Releases** bölümüne girin.
+3. **Nytheron Library (Son Debug APK)** başlığı altındaki **`NytheronLibrary-debug.apk`** dosyasına dokunun; doğrudan `.apk` olarak iner.
+4. İnen dosyaya dokunup Android'in tek seferlik kurulum iznini vererek uygulamayı kurabilirsiniz.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+> **Not:** Bu Debug APK, Firebase yapılandırmasındaki kayıtlı debug imzasıyla otomatik imzalandığı için **Google ile Devam Et** ve bulut senkronizasyonu ek ayar gerektirmeden çalışır. Depoyu **Private (Gizli)** olarak tutmanız önerilir.

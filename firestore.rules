@@ -1,0 +1,299 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             isOptionalString(data, 'photoUrl', 500) &&
+             data.readingGoal is int &&
+             data.readingGoal >= 1 &&
+             data.readingGoal <= 500 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserBook(data, bookKey) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.bookId is string &&
+             data.bookId == bookKey &&
+             isValidId(data.bookId) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 250 &&
+             data.author is string &&
+             data.author.size() >= 1 &&
+             data.author.size() <= 200 &&
+             isOptionalString(data, 'coverUrl', 500) &&
+             isOptionalIntRange(data, 'publishYear', 0, 2100) &&
+             isOptionalIntRange(data, 'pageCount', 0, 20000) &&
+             data.status is string &&
+             data.status in ['want_to_read', 'reading', 'read'] &&
+             isOptionalIntRange(data, 'currentPage', 0, 20000) &&
+             isOptionalIntRange(data, 'rating', 0, 5) &&
+             (!('favorite' in data) || data.favorite is bool) &&
+             isOptionalString(data, 'notes', 2000) &&
+             (!('subjects' in data) || (data.subjects is list && data.subjects.size() <= 10 && (data.subjects.size() == 0 || data.subjects[0] is string))) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReadingList(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 80 &&
+             isOptionalString(data, 'description', 400) &&
+             data.colorKey is string &&
+             data.colorKey in ['forest', 'terracotta', 'gold', 'slate', 'plum'] &&
+             data.bookIds is list &&
+             data.bookIds.size() <= 100 &&
+             (data.bookIds.size() == 0 || data.bookIds[0] is string) &&
+             data.bookCount is int &&
+             data.bookCount == data.bookIds.size() &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBookReview(data) {
+      return data.userId is string &&
+             data.bookId is string &&
+             isValidId(data.bookId) &&
+             data.bookTitle is string &&
+             data.bookTitle.size() >= 1 &&
+             data.bookTitle.size() <= 250 &&
+             data.bookAuthor is string &&
+             data.bookAuthor.size() >= 1 &&
+             data.bookAuthor.size() <= 200 &&
+             isOptionalString(data, 'coverUrl', 500) &&
+             data.authorName is string &&
+             data.authorName.size() >= 1 &&
+             data.authorName.size() <= 80 &&
+             isOptionalString(data, 'authorPhotoUrl', 500) &&
+             data.rating is int &&
+             data.rating >= 1 &&
+             data.rating <= 5 &&
+             data.comment is string &&
+             data.comment.size() >= 1 &&
+             data.comment.size() <= 2000 &&
+             data.spoiler is bool &&
+             data.visibility is string &&
+             data.visibility == 'public' &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBookQuote(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.bookId is string &&
+             isValidId(data.bookId) &&
+             data.bookTitle is string &&
+             data.bookTitle.size() >= 1 &&
+             data.bookTitle.size() <= 250 &&
+             data.bookAuthor is string &&
+             data.bookAuthor.size() >= 1 &&
+             data.bookAuthor.size() <= 200 &&
+             data.text is string &&
+             data.text.size() >= 1 &&
+             data.text.size() <= 1500 &&
+             isOptionalIntRange(data, 'pageNumber', 0, 20000) &&
+             data.themeKey is string &&
+             data.themeKey in ['forest', 'night', 'parchment', 'terracotta', 'gold'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReadingSession(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.bookId is string &&
+             isValidId(data.bookId) &&
+             data.bookTitle is string &&
+             data.bookTitle.size() >= 1 &&
+             data.bookTitle.size() <= 250 &&
+             data.durationSeconds is int &&
+             data.durationSeconds >= 1 &&
+             data.durationSeconds <= 43200 &&
+             data.pagesRead is int &&
+             data.pagesRead >= 0 &&
+             data.pagesRead <= 2000 &&
+             data.sessionDate is string &&
+             data.sessionDate.size() == 10 &&
+             data.sessionDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profile (strictly private to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'readingGoal', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'readingGoal', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'readingGoal', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Personal Library Shelf Entries
+      match /books/{bookKey} {
+        allow get: if isOwner(userId) && isValidId(bookKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(bookKey) &&
+                         incoming().keys().hasAll(['userId', 'bookId', 'title', 'author', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bookId', 'title', 'author', 'coverUrl', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'favorite', 'notes', 'subjects', 'createdAt', 'updatedAt']) &&
+                         isValidUserBook(incoming(), bookKey);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(bookKey) &&
+                         isValidUserBook(incoming(), bookKey) &&
+                         incoming().userId == existing().userId &&
+                         incoming().bookId == existing().bookId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'coverUrl', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'favorite', 'notes', 'subjects', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(bookKey);
+      }
+
+      // 3. Custom Reading Lists
+      match /readingLists/{listId} {
+        allow get: if isOwner(userId) && isValidId(listId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(listId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'colorKey', 'bookIds', 'bookCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'description', 'colorKey', 'bookIds', 'bookCount', 'createdAt', 'updatedAt']) &&
+                         isValidReadingList(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(listId) &&
+                         isValidReadingList(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'colorKey', 'bookIds', 'bookCount', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(listId);
+      }
+
+      // 4. Saved Book Quotes
+      match /quotes/{quoteId} {
+        allow get: if isOwner(userId) && isValidId(quoteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(quoteId) &&
+                         incoming().keys().hasAll(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'text', 'themeKey', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'text', 'pageNumber', 'themeKey', 'createdAt', 'updatedAt']) &&
+                         isValidBookQuote(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(quoteId) &&
+                         isValidBookQuote(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().bookId == existing().bookId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'pageNumber', 'themeKey', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(quoteId);
+      }
+
+      // 5. Timed Reading Sessions (for streaks & weekly charts)
+      match /readingSessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll(['userId', 'bookId', 'bookTitle', 'durationSeconds', 'pagesRead', 'sessionDate', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'durationSeconds', 'pagesRead', 'sessionDate', 'createdAt', 'updatedAt']) &&
+                         isValidReadingSession(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+    }
+
+    // 4. Community Book Reviews (no PII stored; public visibility among signed-in readers)
+    match /bookReviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId);
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'public');
+
+      allow create: if isSignedIn() &&
+                       isValidId(reviewId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'authorName', 'rating', 'comment', 'spoiler', 'visibility', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'coverUrl', 'authorName', 'authorPhotoUrl', 'rating', 'comment', 'spoiler', 'visibility', 'createdAt', 'updatedAt']) &&
+                       isValidBookReview(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(reviewId) &&
+                       isValidBookReview(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().bookId == existing().bookId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'spoiler', 'authorName', 'authorPhotoUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(reviewId) && existing().userId == request.auth.uid;
+    }
+  }
+}

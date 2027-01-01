@@ -42,6 +42,10 @@ data class GoogleBookVolumeInfo(
 data class GoogleBookImageLinks(
     @Json(name = "smallThumbnail") val smallThumbnail: String? = null,
     @Json(name = "thumbnail") val thumbnail: String? = null,
+    @Json(name = "small") val small: String? = null,
+    @Json(name = "medium") val medium: String? = null,
+    @Json(name = "large") val large: String? = null,
+    @Json(name = "extraLarge") val extraLarge: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -68,11 +72,22 @@ interface GoogleBooksApi {
     companion object {
         const val BASE_URL = "https://www.googleapis.com/books/v1/"
 
+        fun bestCoverUrl(links: GoogleBookImageLinks?): String? {
+            if (links == null) return null
+            val raw = links.large
+                ?: links.medium
+                ?: links.small
+                ?: links.thumbnail
+                ?: links.smallThumbnail
+            return normalizeCoverUrl(raw)
+        }
+
         fun normalizeCoverUrl(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
             return raw
                 .replace("http://", "https://")
                 .replace("&edge=curl", "")
+                .replace("zoom=5", "zoom=1")
         }
 
         fun create(): GoogleBooksApi {
@@ -87,8 +102,8 @@ interface GoogleBooksApi {
                     chain.proceed(request)
                 }
                 .addInterceptor(logging)
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
                 .build()
 
             return Retrofit.Builder()

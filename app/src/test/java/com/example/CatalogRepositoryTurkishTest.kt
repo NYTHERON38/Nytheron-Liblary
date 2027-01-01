@@ -1,9 +1,13 @@
 package com.example
 
+import com.example.data.model.SearchFilters
+import com.example.data.model.SearchLanguageFilter
 import com.example.data.remote.AppleBookItem
 import com.example.data.remote.AppleBooksApi
 import com.example.data.remote.AppleBooksResponse
+import com.example.data.remote.BookLinkMetadataFetcher
 import com.example.data.remote.CatalogRepository
+import com.example.data.remote.WikipediaBookApi
 import com.example.data.remote.GoogleBookIdentifier
 import com.example.data.remote.GoogleBookImageLinks
 import com.example.data.remote.GoogleBookItem
@@ -38,6 +42,7 @@ class CatalogRepositoryTurkishTest {
             limit: Int,
             sort: String?,
             fields: String,
+            lang: String?,
         ): OpenLibrarySearchResponse {
             return OpenLibrarySearchResponse(
                 numFound = 3,
@@ -105,6 +110,9 @@ class CatalogRepositoryTurkishTest {
         override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
             """{"description":"This is an English description about the book and with many words.","subjects":["Fiction","Science fiction"]}"""
                 .toResponseBody("application/json".toMediaType())
+
+        override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+            "{}".toResponseBody("application/json".toMediaType())
     }
 
     private val fakeAppleApi = object : AppleBooksApi {
@@ -150,12 +158,18 @@ class CatalogRepositoryTurkishTest {
         ): GoogleBooksResponse = GoogleBooksResponse()
     }
 
+    private val emptyWikipediaApi = object : WikipediaBookApi {
+        override suspend fun searchTurkishBooks(query: String, limit: Int): List<com.example.data.model.CatalogBook> =
+            emptyList()
+    }
+
     @Test
     fun searchBooks_returnsOnlyTurkishEditionsAndTurkishSubjects() = runTest {
         val repo = CatalogRepository(
             api = fakeOlApi,
             appleBooksApi = fakeAppleApi,
             googleBooksApi = emptyGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
         )
         val result = repo.searchBooks(query = "alışkanlıklar").getOrThrow()
 
@@ -202,6 +216,7 @@ class CatalogRepositoryTurkishTest {
                 limit: Int,
                 sort: String?,
                 fields: String,
+                lang: String?,
             ): OpenLibrarySearchResponse {
                 requestedQueries.add(query)
                 return if (query.contains("J.K. Rowling")) {
@@ -253,6 +268,9 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
         }
 
         val emptyAppleApi = object : AppleBooksApi {
@@ -269,6 +287,7 @@ class CatalogRepositoryTurkishTest {
             api = worldOlApi,
             appleBooksApi = emptyAppleApi,
             googleBooksApi = emptyGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
         )
         val result = repo.searchBooks(query = "J.K. Rowling").getOrThrow()
 
@@ -285,6 +304,7 @@ class CatalogRepositoryTurkishTest {
                 limit: Int,
                 sort: String?,
                 fields: String,
+                lang: String?,
             ): OpenLibrarySearchResponse {
                 if (query.contains("language:tur")) {
                     // Simulates Open Library having 0 language:tur tagged entries for Murat Ekşi
@@ -354,6 +374,9 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
         }
 
         val failingGoogleApi = object : GoogleBooksApi {
@@ -382,6 +405,7 @@ class CatalogRepositoryTurkishTest {
             api = untaggedOlApi,
             appleBooksApi = emptyAppleApi,
             googleBooksApi = failingGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
         )
         val result = repo.searchBooks(query = "Murat Eksi").getOrThrow()
 
@@ -399,9 +423,13 @@ class CatalogRepositoryTurkishTest {
                 limit: Int,
                 sort: String?,
                 fields: String,
+                lang: String?,
             ): OpenLibrarySearchResponse = OpenLibrarySearchResponse()
 
             override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
         }
         val emptyAppleApi = object : AppleBooksApi {
@@ -458,6 +486,7 @@ class CatalogRepositoryTurkishTest {
             api = emptyOlApi,
             appleBooksApi = emptyAppleApi,
             googleBooksApi = googleApi,
+            wikipediaBookApi = emptyWikipediaApi,
         )
         val result = repo.searchBooks(query = "Murat Ekşi").getOrThrow()
 
@@ -468,5 +497,682 @@ class CatalogRepositoryTurkishTest {
         assertEquals(2023, book.publishYear)
         assertEquals("9786254140000", book.isbn)
         assertEquals(listOf("Roman"), book.subjects)
+    }
+
+    @Test
+    fun searchBooks_keepsTurkishWorkEvenWhenSampleEditionsAreNonMatching() = runTest {
+        val truncatedEditionsOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse {
+                return when {
+                    query.contains("language:tur") -> OpenLibrarySearchResponse(
+                        numFound = 1,
+                        docs = listOf(
+                            OpenLibraryDoc(
+                                key = "/works/OL55501W",
+                                title = "Serenad",
+                                authorName = listOf("Zülfü Livaneli"),
+                                language = listOf("tur"),
+                                // Sample edition lacks language/ISBN/publisher; work itself is language=tur
+                                editions = OpenLibraryEditionsContainer(
+                                    numFound = 1,
+                                    docs = listOf(
+                                        OpenLibraryEditionDoc(
+                                            title = "Serenad",
+                                            language = listOf("ger"),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                    query.contains("-language:[* TO *]") -> OpenLibrarySearchResponse()
+                    else -> OpenLibrarySearchResponse(
+                        // Broad fallback catches a Turkish book wrongly tagged language=eng
+                        numFound = 1,
+                        docs = listOf(
+                            OpenLibraryDoc(
+                                key = "/works/OL55502W",
+                                title = "Savaşçı",
+                                authorName = listOf("Doğan Cüceloğlu"),
+                                isbn = listOf("9786051234567"),
+                                publisher = listOf("Doğan Kitap"),
+                                language = listOf("eng"),
+                            ),
+                        ),
+                    )
+                }
+            }
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+
+        val emptyAppleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse()
+        }
+
+        val repo = CatalogRepository(
+            api = truncatedEditionsOlApi,
+            appleBooksApi = emptyAppleApi,
+            googleBooksApi = emptyGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
+        )
+        val result = repo.searchBooks(query = "Serenad").getOrThrow()
+
+        assertEquals(listOf("Serenad", "Savaşçı"), result.books.map { it.title })
+    }
+
+    @Test
+    fun searchBooks_retriesAsciiFoldedQueryForTurkishDiacritics() = runTest {
+        val requestedQueries = mutableListOf<String>()
+        val asciiIndexedOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse {
+                requestedQueries.add(query)
+                return if (query.contains("Murat Eksi") && query.contains("-language:[* TO *]")) {
+                    OpenLibrarySearchResponse(
+                        numFound = 1,
+                        docs = listOf(
+                            OpenLibraryDoc(
+                                key = "/works/OL241001W",
+                                title = "Hacker",
+                                authorName = listOf("Murat Eksi"),
+                                isbn = listOf("9786051737140"),
+                                publisher = listOf("Epsilon Yayinevi"),
+                                language = null,
+                            ),
+                        ),
+                    )
+                } else {
+                    OpenLibrarySearchResponse()
+                }
+            }
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+
+        val emptyAppleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse()
+        }
+
+        val repo = CatalogRepository(
+            api = asciiIndexedOlApi,
+            appleBooksApi = emptyAppleApi,
+            googleBooksApi = emptyGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
+        )
+        val result = repo.searchBooks(query = "Murat Ekşi").getOrThrow()
+
+        assertTrue(requestedQueries.any { it.contains("Murat Eksi") })
+        assertEquals(listOf("Hacker"), result.books.map { it.title })
+    }
+
+    @Test
+    fun searchBooks_appleBooksKeepsAsciiTitleByTurkishAuthorAndDropsEnglish() = runTest {
+        val emptyOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse = OpenLibrarySearchResponse()
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+
+        val appleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse(
+                resultCount = 3,
+                results = listOf(
+                    AppleBookItem(
+                        trackId = 10L,
+                        trackName = "Karantina",
+                        artistName = "Beyza Alkoç",
+                        description = null,
+                    ),
+                    AppleBookItem(
+                        trackId = 11L,
+                        trackName = "The Flea Palace",
+                        artistName = "Elif Şafak",
+                        description = null,
+                    ),
+                    AppleBookItem(
+                        trackId = 12L,
+                        trackName = "Roman Britain in 1914",
+                        artistName = "Francis Haverfield",
+                        description = "This is a historical study about the Roman Empire and with Britain.",
+                    ),
+                ),
+            )
+        }
+
+        val repo = CatalogRepository(
+            api = emptyOlApi,
+            appleBooksApi = appleApi,
+            googleBooksApi = emptyGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
+        )
+        val result = repo.searchBooks(query = "Karantina").getOrThrow()
+
+        assertEquals(listOf("Karantina"), result.books.map { it.title })
+    }
+
+    @Test
+    fun searchBooks_googleBooksFallsBackToBroadQueryWhenLangRestrictEmpty() = runTest {
+        val emptyOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse = OpenLibrarySearchResponse()
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+        val emptyAppleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse()
+        }
+        val fallbackGoogleApi = object : GoogleBooksApi {
+            override suspend fun searchVolumes(
+                query: String,
+                langRestrict: String?,
+                printType: String,
+                maxResults: Int,
+                startIndex: Int,
+            ): GoogleBooksResponse {
+                if (langRestrict == "tr") {
+                    return GoogleBooksResponse(totalItems = 0, items = emptyList())
+                }
+                return GoogleBooksResponse(
+                    totalItems = 2,
+                    items = listOf(
+                        GoogleBookItem(
+                            id = "tr999",
+                            volumeInfo = GoogleBookVolumeInfo(
+                                title = "Karantina",
+                                authors = listOf("Beyza Alkoç"),
+                                publisher = "İndigo Kitap",
+                                language = null,
+                                industryIdentifiers = listOf(
+                                    GoogleBookIdentifier(type = "ISBN_13", identifier = "9786059144889")
+                                ),
+                            ),
+                        ),
+                        GoogleBookItem(
+                            id = "en999",
+                            volumeInfo = GoogleBookVolumeInfo(
+                                title = "Quarantine Guide",
+                                authors = listOf("Jane Doe"),
+                                language = "en",
+                            ),
+                        ),
+                    ),
+                )
+            }
+        }
+
+        val repo = CatalogRepository(
+            api = emptyOlApi,
+            appleBooksApi = emptyAppleApi,
+            googleBooksApi = fallbackGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
+        )
+        val result = repo.searchBooks(query = "Karantina").getOrThrow()
+
+        assertEquals(listOf("Karantina"), result.books.map { it.title })
+    }
+
+    @Test
+    fun searchBooks_routesDirectIsbnInputToExactIsbnLookup() = runTest {
+        val isbnOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse {
+                return if (query == "isbn:9786051737140") {
+                    OpenLibrarySearchResponse(
+                        numFound = 1,
+                        docs = listOf(
+                            OpenLibraryDoc(
+                                key = "/works/OL241001W",
+                                title = "Hacker",
+                                authorName = listOf("Murat Ekşi"),
+                                isbn = listOf("9786051737140"),
+                                language = null,
+                            ),
+                        ),
+                    )
+                } else {
+                    OpenLibrarySearchResponse()
+                }
+            }
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+        val emptyAppleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse()
+        }
+
+        val repo = CatalogRepository(
+            api = isbnOlApi,
+            appleBooksApi = emptyAppleApi,
+            googleBooksApi = emptyGoogleApi,
+        )
+        val result = repo.searchBooks(query = "978-605-173-714-0").getOrThrow()
+
+        assertEquals(listOf("Hacker"), result.books.map { it.title })
+        assertEquals("9786051737140", result.books.first().isbn)
+    }
+
+    @Test
+    fun searchBooks_triggersAutomaticGlobalFallbackWhenNoTurkishEditionExists() = runTest {
+        val globalOnlyOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse {
+                return if (query.contains("language:tur") || query.contains("-language:[* TO *]")) {
+                    OpenLibrarySearchResponse()
+                } else {
+                    OpenLibrarySearchResponse(
+                        numFound = 1,
+                        docs = listOf(
+                            OpenLibraryDoc(
+                                key = "/works/OL77777W",
+                                title = "Clean Architecture",
+                                authorName = listOf("Robert C. Martin"),
+                                firstPublishYear = 2017,
+                                language = listOf("eng"),
+                            ),
+                        ),
+                    )
+                }
+            }
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+        val emptyAppleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse()
+        }
+
+        val repo = CatalogRepository(
+            api = globalOnlyOlApi,
+            appleBooksApi = emptyAppleApi,
+            googleBooksApi = emptyGoogleApi,
+            wikipediaBookApi = emptyWikipediaApi,
+        )
+        val result = repo.searchBooks(query = "Clean Architecture").getOrThrow()
+
+        assertTrue(result.usedGlobalFallback)
+        assertEquals(listOf("Clean Architecture"), result.books.map { it.title })
+        assertEquals("Global Katalog", result.books.first().sourceLabel)
+    }
+
+    @Test
+    fun searchBooks_globalModeReturnsTurkishFirstAndGlobalBooksWithoutDropping() = runTest {
+        val mixedOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse {
+                assertEquals("tr", lang)
+                return OpenLibrarySearchResponse(
+                    numFound = 2,
+                    docs = listOf(
+                        OpenLibraryDoc(
+                            key = "/works/OL11111W",
+                            title = "Fourth Wing",
+                            authorName = listOf("Rebecca Yarros"),
+                            language = listOf("eng"),
+                        ),
+                        OpenLibraryDoc(
+                            key = "/works/OL22222W",
+                            title = "Dördüncü Kanat",
+                            authorName = listOf("Rebecca Yarros"),
+                            language = listOf("tur"),
+                        ),
+                    ),
+                )
+            }
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+        val emptyAppleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse()
+        }
+
+        val repo = CatalogRepository(
+            api = mixedOlApi,
+            appleBooksApi = emptyAppleApi,
+            googleBooksApi = emptyGoogleApi,
+        )
+        val result = repo.searchBooks(
+            query = "Rebecca Yarros",
+            filters = SearchFilters(language = SearchLanguageFilter.ALL),
+        ).getOrThrow()
+
+        assertEquals(listOf("Dördüncü Kanat", "Fourth Wing"), result.books.map { it.title })
+    }
+
+    @Test
+    fun enrichBooksWithLatestCovers_upgradesOldAndMissingCoversToNewestEdition() = runTest {
+        val fakeOlApi = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse = OpenLibrarySearchResponse()
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+        val fakeAppleApi = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse {
+                return if (term.contains("Harry Potter", ignoreCase = true)) {
+                    AppleBooksResponse(
+                        resultCount = 2,
+                        results = listOf(
+                            AppleBookItem(
+                                trackId = 1001L,
+                                trackName = "Harry Potter ve Felsefe Taşı",
+                                artistName = "J.K. Rowling",
+                                artworkUrl100 = "https://is1-ssl.mzstatic.com/image/thumb/old-2001/100x100bb.jpg",
+                                releaseDate = "2001-05-01T00:00:00Z",
+                            ),
+                            AppleBookItem(
+                                trackId = 1002L,
+                                trackName = "Harry Potter ve Felsefe Taşı",
+                                artistName = "J.K. Rowling",
+                                artworkUrl100 = "https://is1-ssl.mzstatic.com/image/thumb/new-2024/100x100bb.jpg",
+                                releaseDate = "2024-03-15T00:00:00Z",
+                            ),
+                        ),
+                    )
+                } else {
+                    AppleBooksResponse(
+                        resultCount = 1,
+                        results = listOf(
+                            AppleBookItem(
+                                trackId = 2001L,
+                                trackName = "Hacker - Kralların Oyunu",
+                                artistName = "Murat Ekşi",
+                                artworkUrl100 = "https://is1-ssl.mzstatic.com/image/thumb/hacker-2022/100x100bb.jpg",
+                                releaseDate = "2022-09-10T00:00:00Z",
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+        val emptyGoogleApi = object : GoogleBooksApi {
+            override suspend fun searchVolumes(
+                query: String,
+                langRestrict: String?,
+                printType: String,
+                maxResults: Int,
+                startIndex: Int,
+            ): GoogleBooksResponse = GoogleBooksResponse()
+        }
+
+        val repo = CatalogRepository(
+            api = fakeOlApi,
+            appleBooksApi = fakeAppleApi,
+            googleBooksApi = emptyGoogleApi,
+        )
+
+        val oldHarryPotter = com.example.data.model.CatalogBook(
+            bookId = "OL82563W",
+            workKey = "/works/OL82563W",
+            title = "Harry Potter ve Felsefe Taşı",
+            author = "J. K. Rowling",
+            coverUrl = "https://covers.openlibrary.org/b/id/12345-L.jpg",
+            thumbnailUrl = "https://covers.openlibrary.org/b/id/12345-M.jpg",
+            publishYear = 1997,
+        )
+        val deepSearchBookWithoutCover = com.example.data.model.CatalogBook(
+            bookId = "ai_hacker_murateksi",
+            workKey = "ai:ai_hacker_murateksi",
+            title = "Hacker - Kralların Oyunu",
+            author = "Murat Ekşi",
+            coverUrl = null,
+            thumbnailUrl = null,
+            sourceLabel = "Geniş Katalog",
+        )
+
+        val enriched = repo.enrichBooksWithLatestCovers(
+            books = listOf(oldHarryPotter, deepSearchBookWithoutCover),
+            forceModernizeOldCovers = true,
+        )
+
+        assertEquals(2, enriched.size)
+        assertEquals(
+            "https://is1-ssl.mzstatic.com/image/thumb/new-2024/600x600bb.jpg",
+            enriched[0].coverUrl,
+        )
+        assertEquals(
+            "https://is1-ssl.mzstatic.com/image/thumb/hacker-2022/600x600bb.jpg",
+            enriched[1].coverUrl,
+        )
+    }
+
+    @Test
+    fun bookLinkMetadataFetcher_parsesJsonLdAndOpenGraph_andBlocksUnsafeUrls() {
+        val sampleBookstoreHtml = """
+            <html>
+              <head>
+                <title>Mahar - Murat Ekşi | Kitapyurdu</title>
+                <meta property="og:image" content="https://img.kitapyurdu.com/mahar-cover.jpg" />
+                <script type="application/ld+json">
+                  {
+                    "@context": "https://schema.org",
+                    "@type": "Book",
+                    "name": "Mahar",
+                    "author": { "@type": "Person", "name": "Murat Ekşi" },
+                    "isbn": "9786254140266",
+                    "numberOfPages": "392",
+                    "datePublished": "2021-11-01",
+                    "image": "https://img.kitapyurdu.com/mahar-latest.jpg",
+                    "description": "Dünyanın en hızlı büyüyen çocuklarının hikayesi."
+                  }
+                </script>
+              </head>
+            </html>
+        """.trimIndent()
+
+        val parsed = BookLinkMetadataFetcher.parseBookHtml(sampleBookstoreHtml, "kitapyurdu.com")
+        assertTrue(parsed != null)
+        assertEquals("Mahar", parsed!!.title)
+        assertEquals("Murat Ekşi", parsed.author)
+        assertEquals(392, parsed.pageCount)
+        assertEquals(2021, parsed.publishYear)
+        assertEquals("9786254140266", parsed.isbn)
+        assertEquals("https://img.kitapyurdu.com/mahar-latest.jpg", parsed.coverUrl)
+
+        // OpenGraph-only fallback with Turkish bookstore suffix stripping
+        val ogOnlyHtml = """
+            <html><head>
+              <meta property="og:title" content="Mahar - Murat Ekşi | D&amp;R" />
+              <meta property="og:image" content="https://i.dr.com.tr/mahar.jpg" />
+            </head></html>
+        """.trimIndent()
+        val ogParsed = BookLinkMetadataFetcher.parseBookHtml(ogOnlyHtml, "dr.com.tr")
+        assertTrue(ogParsed != null)
+        assertEquals("Mahar", ogParsed!!.title)
+        assertEquals("Murat Ekşi", ogParsed.author)
+        assertEquals("https://i.dr.com.tr/mahar.jpg", ogParsed.coverUrl)
+
+        // SSRF guard blocks localhost, loopback, link-local, RFC1918 and non-HTTPS URLs
+        assertFalse(BookLinkMetadataFetcher.isSafePublicHttpsUrl("http://www.dr.com.tr/kitap/mahar"))
+        assertFalse(BookLinkMetadataFetcher.isSafePublicHttpsUrl("https://127.0.0.1/admin"))
+        assertFalse(BookLinkMetadataFetcher.isSafePublicHttpsUrl("https://localhost/secret"))
+        assertFalse(BookLinkMetadataFetcher.isSafePublicHttpsUrl("https://169.254.169.254/latest/meta-data"))
+        assertFalse(BookLinkMetadataFetcher.isSafePublicHttpsUrl("https://192.168.1.1/router"))
+        assertTrue(BookLinkMetadataFetcher.isDisallowedIpLiteral("10.0.0.5"))
+        assertFalse(BookLinkMetadataFetcher.isDisallowedIpLiteral("kitapyurdu.com"))
+    }
+
+    @Test
+    fun sanitizeTurkishSearchQuery_stripsFillerWordsAndPossessiveSuffixes() = runTest {
+        val emptyOl = object : OpenLibraryApi {
+            override suspend fun searchBooks(
+                query: String,
+                page: Int,
+                limit: Int,
+                sort: String?,
+                fields: String,
+                lang: String?,
+            ): OpenLibrarySearchResponse = OpenLibrarySearchResponse()
+
+            override suspend fun getWorkDetailsRaw(workId: String): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
+                "{}".toResponseBody("application/json".toMediaType())
+        }
+        val emptyApple = object : AppleBooksApi {
+            override suspend fun searchBooks(
+                term: String,
+                entity: String,
+                country: String,
+                lang: String,
+                limit: Int,
+            ): AppleBooksResponse = AppleBooksResponse()
+        }
+        val fakeWiki = object : WikipediaBookApi {
+            override suspend fun searchTurkishBooks(query: String, limit: Int) = listOf(
+                com.example.data.model.CatalogBook(
+                    bookId = "wp_9911",
+                    workKey = "wp:wp_9911",
+                    title = "Mahar",
+                    author = "Murat Ekşi",
+                    publishYear = 2021,
+                    sourceLabel = "Vikipedi TR",
+                )
+            )
+        }
+        val repo = CatalogRepository(
+            api = emptyOl,
+            appleBooksApi = emptyApple,
+            googleBooksApi = emptyGoogleApi,
+            wikipediaBookApi = fakeWiki,
+        )
+
+        assertEquals("murat ekşi mahar", repo.sanitizeTurkishSearchQuery("murat ekşi'nin mahar kitabı"))
+        assertEquals("george orwell 1984", repo.sanitizeTurkishSearchQuery("george orwell 1984 romanı"))
+
+        val searchResult = repo.searchBooks("murat ekşi'nin mahar kitabı").getOrThrow()
+        assertEquals(1, searchResult.books.size)
+        assertEquals("Mahar", searchResult.books[0].title)
+        assertTrue(searchResult.sourcesUsed.contains("Vikipedi TR"))
     }
 }

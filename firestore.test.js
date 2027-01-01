@@ -489,3 +489,271 @@ test("Page reading notes, vocabulary notebook & wishlist: owner-only CRUD and va
   await assertSucceeds(wishRef.delete());
 });
 
+test("Verified admin can read all users, books, wishlists, lists, quotes & sessions; spoofed unverified email and writes denied", async () => {
+  const ADMIN_UID = "admin_owner_01";
+  const ADMIN_EMAIL = "omerfaruktopaloglu38@gmail.com";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const spoofedAdminDb = testEnv.authenticatedContext("spoof_uid_99", {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+
+  const now = new Date(Date.now() - 3000);
+
+  // Alice creates her profile with email + lastActiveAt, a book, a wishlist item, a reading list, and a quote
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Ayşe Okur",
+      email: "alice@example.com",
+      readingGoal: 24,
+      lastActiveAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("books").doc("book_mahar").set({
+      userId: ALICE_UID,
+      bookId: "book_mahar",
+      title: "Mahar",
+      author: "Murat Ekşi",
+      status: "want_to_read",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("wishlist").doc("wish_mahar").set({
+      userId: ALICE_UID,
+      title: "Mahar",
+      author: "Murat Ekşi",
+      priority: "high",
+      purchased: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("readingLists").doc("list_fav").set({
+      userId: ALICE_UID,
+      name: "Favori Romanlar",
+      colorKey: "forest",
+      bookIds: ["book_mahar"],
+      bookCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("quotes").doc("quote_mahar").set({
+      userId: ALICE_UID,
+      bookId: "book_mahar",
+      bookTitle: "Mahar",
+      bookAuthor: "Murat Ekşi",
+      text: "Güzel bir alıntı.",
+      themeKey: "forest",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Verified admin can list all users and inspect Alice's library data
+  await assertSucceeds(adminDb.collection("users").get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("books").get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("wishlist").get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("readingLists").get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("quotes").get());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("readingSessions").get());
+
+  // Admin access is strictly read-only on other users' documents (cannot modify or delete friends' books)
+  await assertFails(
+    adminDb.collection("users").doc(ALICE_UID).collection("books").doc("book_mahar").delete()
+  );
+  await assertFails(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Changed By Admin",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Regular user Bob CANNOT list /users or read Alice's profile/books
+  await assertFails(bobDb.collection("users").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("books").get());
+
+  // Email spoofing (email_verified: false) MUST be rejected on every read
+  await assertFails(spoofedAdminDb.collection("users").get());
+  await assertFails(spoofedAdminDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(spoofedAdminDb.collection("users").doc(ALICE_UID).collection("books").get());
+  await assertFails(spoofedAdminDb.collection("users").doc(ALICE_UID).collection("wishlist").get());
+});
+
+test("Community catalog: signed-in users can contribute and query public books; non-HTTPS cover and cross-user edits denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid_1", {
+    email: "omerfaruktopaloglu38@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const now = new Date(Date.now() - 2000);
+  const maharRef = aliceDb.collection("communityCatalog").doc("cm_mahar_murat_eksi");
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthDb.collection("communityCatalog").where("visibility", "==", "public").get());
+
+  // Non-HTTPS coverUrl MUST be rejected
+  await assertFails(
+    maharRef.set({
+      bookId: "cm_mahar_murat_eksi",
+      title: "Mahar",
+      author: "Murat Ekşi",
+      coverUrl: "javascript:alert(1)",
+      addedByUserId: ALICE_UID,
+      visibility: "public",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid contribution succeeds
+  await assertSucceeds(
+    maharRef.set({
+      bookId: "cm_mahar_murat_eksi",
+      title: "Mahar",
+      author: "Murat Ekşi",
+      coverUrl: "https://img.kitapyurdu.com/v1/getImage/fn:11484210/wh:true/wi:400",
+      pageCount: 392,
+      publishYear: 2021,
+      isbn: "9786254140266",
+      sourceHost: "kitapyurdu.com",
+      addedByUserId: ALICE_UID,
+      visibility: "public",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can query public community catalog, but CANNOT overwrite or delete Alice's entry
+  await assertSucceeds(bobDb.collection("communityCatalog").where("visibility", "==", "public").get());
+  await assertFails(
+    bobDb.collection("communityCatalog").doc("cm_mahar_murat_eksi").update({
+      title: "Vandalized",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("communityCatalog").doc("cm_mahar_murat_eksi").delete());
+
+  // Admin can moderate/delete if needed
+  await assertSucceeds(adminDb.collection("communityCatalog").doc("cm_mahar_murat_eksi").delete());
+});
+
+test("Reading Club profiles, activities, book recommendations, and page-only daily check-in sessions", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Pure page check-in session (durationSeconds = 0, pagesRead = 10) must succeed; 0/0 must fail
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("readingSessions").doc("sess_pages_only").set({
+      userId: ALICE_UID,
+      bookId: "OL123W",
+      bookTitle: "Mahar",
+      durationSeconds: 0,
+      pagesRead: 10,
+      sessionDate: "2027-01-01",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("readingSessions").doc("sess_empty").set({
+      userId: ALICE_UID,
+      bookId: "OL123W",
+      bookTitle: "Mahar",
+      durationSeconds: 0,
+      pagesRead: 0,
+      sessionDate: "2027-01-01",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Club Profile: owner writes; Bob reads public list; Bob cannot overwrite Alice's streak
+  await assertSucceeds(
+    aliceDb.collection("clubProfiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Ayşe",
+      currentStreakDays: 100,
+      longestStreakDays: 100,
+      monthlyPages: 420,
+      monthlyBooks: 3,
+      yearlyBooks: 18,
+      totalPagesRead: 5200,
+      dailyPageGoal: 10,
+      dailyMinuteGoal: 10,
+      visibility: "public",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("clubProfiles").where("visibility", "==", "public").get());
+  await assertFails(unauthDb.collection("clubProfiles").where("visibility", "==", "public").get());
+  await assertFails(
+    bobDb.collection("clubProfiles").doc(ALICE_UID).update({
+      currentStreakDays: 0,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Club Activity: Alice posts milestone; Bob reads; Bob cannot delete Alice's post
+  await assertSucceeds(
+    aliceDb.collection("clubActivities").doc("act_100").set({
+      userId: ALICE_UID,
+      userName: "Ayşe",
+      activityType: "milestone_streak",
+      streakDays: 100,
+      note: "100 günlük okuma serisine ulaştı!",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("clubActivities").where("visibility", "==", "public").get());
+  await assertFails(bobDb.collection("clubActivities").doc("act_100").delete());
+
+  // Book Recommendation: Alice recommends to Bob; Bob reads; Bob cannot delete Alice's recommendation
+  await assertSucceeds(
+    aliceDb.collection("bookRecommendations").doc("rec_1").set({
+      fromUserId: ALICE_UID,
+      fromUserName: "Ayşe",
+      toUserId: BOB_UID,
+      toUserName: "Mehmet",
+      bookId: "OL123W",
+      bookTitle: "Mahar",
+      bookAuthor: "Murat Ekşi",
+      message: "Mutlaka oku, çok akıcı!",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("bookRecommendations").where("visibility", "==", "public").get());
+  await assertFails(bobDb.collection("bookRecommendations").doc("rec_1").delete());
+});
+
+
+
+

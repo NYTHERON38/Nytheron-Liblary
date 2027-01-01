@@ -37,10 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,9 +46,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.GoogleSignInButton
-import com.example.ui.theme.NytheronBrandCoral
-import com.example.ui.theme.NytheronBrandCyan
-import com.example.ui.theme.NytheronBrandGradientColors
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
@@ -82,50 +75,24 @@ fun AuthScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .drawBehind {
-                if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                val cyanRadius = (size.width * 0.72f).coerceAtLeast(1f)
-                val coralRadius = (size.width * 0.65f).coerceAtLeast(1f)
-                // Subtle dual-tone ambient wash echoing the cyan-cobalt and coral-peach N-book logo
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(NytheronBrandCyan.copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.10f),
-                        radius = cyanRadius,
-                    ),
-                    radius = cyanRadius,
-                    center = Offset(size.width * 0.12f, size.height * 0.10f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(NytheronBrandCoral.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.18f),
-                        radius = coralRadius,
-                    ),
-                    radius = coralRadius,
-                    center = Offset(size.width * 0.88f, size.height * 0.18f),
-                )
-            }
             .safeDrawingPadding(),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 480.dp)
+                .widthIn(max = 460.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Elevated modern mark matching the user-provided N-book icon
             Surface(
-                shape = RoundedCornerShape(30.dp),
-                color = Color(0xFFFEFEFE),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                shadowElevation = 10.dp,
-                modifier = Modifier.size(124.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.size(104.dp),
             ) {
                 Image(
                     painter = painterResource(R.drawable.ic_nytheron_mark),
@@ -137,35 +104,35 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             Text(
                 text = "Nytheron Library",
-                style = MaterialTheme.typography.headlineLarge,
+                style = MaterialTheme.typography.displayMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Box(
                 modifier = Modifier
-                    .width(56.dp)
-                    .height(3.5.dp)
+                    .width(28.dp)
+                    .height(2.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.horizontalGradient(NytheronBrandGradientColors))
+                    .background(MaterialTheme.colorScheme.secondary),
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Çevrimiçi kitap kataloğu, kişisel raflar, alıntı arşivi ve okuma istatistikleri.",
+                text = "Çevrimiçi kitap arşivi, kişisel raflar, alıntı defteri ve okuma istatistikleri.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -173,32 +140,26 @@ fun AuthScreen(
             ) {
                 FeatureRow(
                     icon = Icons.Rounded.QrCodeScanner,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                    title = "Türkçe Kitap Arama ve ISBN",
-                    subtitle = "Dünya ve Türk yazarlarının yalnızca Türkçe baskıları, filtreleme ve barkod tarama",
+                    title = "Kapsamlı Kitap Arama ve ISBN",
+                    subtitle = "Güncel baskı kapakları, dünya kataloğu, filtreleme ve barkod tarama",
                 )
                 FeatureRow(
                     icon = Icons.Rounded.BookmarkAdded,
-                    iconTint = MaterialTheme.colorScheme.secondary,
-                    iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                     title = "Raflar, Listeler ve Alıntı Defteri",
-                    subtitle = "Okuma durumu takibi, renkli özel listeler ve düzenlenebilir alıntı kartları",
+                    subtitle = "Okuma durumu takibi, özel listeler, kelime defteri ve paylaşılabilir kartlar",
                 )
                 FeatureRow(
                     icon = Icons.Rounded.RateReview,
-                    iconTint = MaterialTheme.colorScheme.tertiary,
-                    iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                    title = "Zamanlayıcı, İstatistik ve Yorumlar",
-                    subtitle = "Okuma süresi kaydı, haftalık grafikler, puanlama ve okur yorumları",
+                    title = "Zamanlayıcı ve Okuma İstatistikleri",
+                    subtitle = "Günlük sayfa hedefi, okuma süresi kaydı, haftalık grafikler ve puanlama",
                 )
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             if (errorMessage != null) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -226,7 +187,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onBrowseCatalog,
-                    shape = MaterialTheme.shapes.large,
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -236,7 +197,7 @@ fun AuthScreen(
                     Text(
                         text = "Kataloğa Göz At",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -256,32 +217,30 @@ fun AuthScreen(
 @Composable
 private fun FeatureRow(
     icon: ImageVector,
-    iconTint: Color,
-    iconContainer: Color,
     title: String,
     subtitle: String,
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(13.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = iconContainer,
-                modifier = Modifier.size(42.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.size(40.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(21.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

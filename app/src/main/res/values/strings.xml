@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Nytheron Library</string>
+    <string name="widget_streak_description">Nytheron günlük okuma serini ve sayfa hedefini ana ekranda sade ve modern görünümle takip et.</string>
 </resources>

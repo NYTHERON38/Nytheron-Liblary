@@ -32,15 +32,18 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.ui.platform.LocalContext
+import com.example.data.model.ClubProfile
 import com.example.data.model.PageReadingNote
 import com.example.data.model.QuoteThemeKey
 import com.example.data.model.ReadingStatsSummary
@@ -48,9 +51,11 @@ import com.example.data.model.WishlistPriority
 import com.example.data.model.estimateBookFinish
 import com.example.ui.components.BookQuickExtrasRow
 import com.example.ui.components.BookSeriesCard
+import com.example.ui.components.CoverPickerDialog
 import com.example.ui.components.DatesAndRereadCard
 import com.example.ui.components.PageReadingNotesCard
 import com.example.ui.components.ReadingSpeedEstimateCard
+import com.example.ui.components.RecommendBookDialog
 import com.example.ui.components.SubRatingsCard
 import com.example.ui.utils.BookCompletionCardUtil
 import com.example.ui.utils.QuoteShareUtil
@@ -144,6 +149,9 @@ fun BookDetailScreen(
     onDeletePageNote: (String) -> Unit = {},
     onAddVocab: (word: String, meaning: String, example: String?, page: Int?) -> Unit = { _, _, _, _ -> },
     onAddToWishlist: (priority: WishlistPriority, priceTry: Int?, storeNote: String?) -> Unit = { _, _, _ -> },
+    clubMembers: List<ClubProfile> = emptyList(),
+    onChangeCover: (String) -> Unit = {},
+    onRecommendBook: (toUserId: String, toUserName: String, message: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -163,6 +171,9 @@ fun BookDetailScreen(
     var showRemoveDialog by remember { mutableStateOf(false) }
     var showVocabDialog by remember { mutableStateOf(false) }
     var showWishlistDialog by remember { mutableStateOf(false) }
+    var showCoverPicker by remember { mutableStateOf(false) }
+    var showRecommendDialog by remember { mutableStateOf(false) }
+    val effectiveCoverUrl = userBook?.coverUrl?.takeIf { it.isNotBlank() } ?: book.coverUrl ?: book.thumbnailUrl
 
     val reviews = (reviewsState as? UiState.Success)?.data.orEmpty()
     val myReview = reviews.firstOrNull { it.userId == currentUserId }
@@ -265,7 +276,7 @@ fun BookDetailScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         BookCoverImage(
-                            coverUrl = book.coverUrl ?: book.thumbnailUrl,
+                            coverUrl = effectiveCoverUrl,
                             title = book.title,
                             cornerRadius = 14.dp,
                             elevation = 8.dp,
@@ -523,6 +534,47 @@ fun BookDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Okuma Başlat")
+                    }
+                }
+
+                // Cover changer & Recommend to Friend buttons
+                if (currentUserId.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { showCoverPicker = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("detail_change_cover_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Kapağı Değiştir", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { showRecommendDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("detail_recommend_book_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Arkadaşa Öner", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
 
@@ -968,6 +1020,32 @@ fun BookDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showRemoveDialog = false }) { Text("Vazgeç") }
+            },
+        )
+    }
+
+    if (showCoverPicker) {
+        CoverPickerDialog(
+            bookTitle = book.title,
+            bookAuthor = book.author,
+            currentCoverUrl = effectiveCoverUrl,
+            onDismiss = { showCoverPicker = false },
+            onSelectCover = { newUrl ->
+                onChangeCover(newUrl)
+                showCoverPicker = false
+            },
+        )
+    }
+
+    if (showRecommendDialog) {
+        RecommendBookDialog(
+            book = book.copy(coverUrl = effectiveCoverUrl),
+            clubMembers = clubMembers,
+            currentUserId = currentUserId,
+            onDismiss = { showRecommendDialog = false },
+            onSend = { toUid, toName, msg ->
+                onRecommendBook(toUid, toName, msg)
+                showRecommendDialog = false
             },
         )
     }

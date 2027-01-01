@@ -49,8 +49,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.FilterChip
 import com.example.data.model.CatalogBook
 import com.example.data.model.ReadingStatus
+import com.example.data.model.SearchFilters
+import com.example.data.model.SearchLanguageFilter
 import com.example.data.model.UserBook
 import com.example.data.remote.CatalogRepository
 import com.example.ui.components.BookCoverImage
@@ -75,6 +78,7 @@ fun AuthorDetailScreen(
     var isLoading by remember(authorName) { mutableStateOf(true) }
     var errorMessage by remember(authorName) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(authorName) { mutableIntStateOf(0) }
+    var includeGlobal by remember(authorName) { mutableStateOf(false) }
 
     val cleanAuthor = remember(authorName) { authorName.trim() }
     val userBooksMap = remember(userBooks) { userBooks.associateBy { it.bookId.ifBlank { it.id } } }
@@ -88,14 +92,17 @@ fun AuthorDetailScreen(
         shelfByAuthor.count { it.readingStatus == ReadingStatus.READ }
     }
 
-    LaunchedEffect(cleanAuthor, reloadNonce) {
+    LaunchedEffect(cleanAuthor, reloadNonce, includeGlobal) {
         if (cleanAuthor.isBlank()) {
             isLoading = false
             return@LaunchedEffect
         }
         isLoading = true
         errorMessage = null
-        catalogRepository.searchBooks(query = cleanAuthor, page = 1)
+        val filters = SearchFilters(
+            language = if (includeGlobal) SearchLanguageFilter.ALL else SearchLanguageFilter.TURKISH,
+        )
+        catalogRepository.searchBooks(query = cleanAuthor, page = 1, filters = filters)
             .onSuccess { result ->
                 onlineBooks = result.books
                 isLoading = false
@@ -231,15 +238,28 @@ fun AuthorDetailScreen(
             }
 
             item(key = "online_section_header") {
-                Text(
-                    text = "İnternetteki Türkçe Eserleri",
-                    fontFamily = LoraFontFamily,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
+                Row(
                     modifier = Modifier
+                        .fillMaxWidth()
                         .padding(horizontal = 20.dp)
                         .padding(top = 18.dp, bottom = 8.dp),
-                )
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (includeGlobal) "Tüm Katalog Eserleri" else "İnternetteki Eserleri",
+                        fontFamily = LoraFontFamily,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = includeGlobal,
+                        onClick = { includeGlobal = !includeGlobal },
+                        label = { Text(if (includeGlobal) "Tüm Dünya" else "Türkçe") },
+                        modifier = Modifier.testTag("author_scope_toggle"),
+                    )
+                }
             }
 
             when {

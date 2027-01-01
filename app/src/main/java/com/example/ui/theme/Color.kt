@@ -2,93 +2,84 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Nytheron Library Palette — derived directly from the N-book logo mark
-// Left wing: Electric Sky Cyan (#359DDA) -> Royal Cobalt (#3869CA) -> Indigo (#3854AF)
-// Right wing: Sunset Peach (#F49272) -> Coral Rose (#E16870) -> Deep Berry (#B24972)
+// Modern Editorial Palette — "Frosted Ivory & Midnight Cobalt"
+// Crisp cool-porcelain daylight & deep sapphire-obsidian OLED night, paired with royal indigo,
+// flame coral-orange (streaks & momentum), and emerald teal accents.
 
-val NytheronBrandCyan = Color(0xFF359DDA)
-val NytheronBrandCobalt = Color(0xFF3869CA)
-val NytheronBrandIndigo = Color(0xFF3854AF)
-val NytheronBrandCoral = Color(0xFFE16870)
-val NytheronBrandPeach = Color(0xFFF49272)
-val NytheronBrandBerry = Color(0xFFB24972)
+// Light Theme ("Modern Porselen & Kobalt")
+val InkPrimary = Color(0xFF3730A3)
+val InkOnPrimary = Color(0xFFFFFFFF)
+val InkPrimaryContainer = Color(0xFFE0E7FF)
+val InkOnPrimaryContainer = Color(0xFF1E1B4B)
 
-val NytheronBrandGradientColors = listOf(
-    NytheronBrandCyan,
-    NytheronBrandCobalt,
-    NytheronBrandCoral,
-    NytheronBrandPeach,
-)
+val TerracottaPrimary = Color(0xFFEA580C)
+val TerracottaOnSecondary = Color(0xFFFFFFFF)
+val TerracottaSecondaryContainer = Color(0xFFFFEDD5)
+val TerracottaOnSecondaryContainer = Color(0xFF7C2D12)
 
-// Light Theme ("Gün Işığı" — Crisp Porcelain & Cobalt/Coral)
-val CobaltPrimary = Color(0xFF2B5FC7)
-val CobaltOnPrimary = Color(0xFFFFFFFF)
-val CobaltPrimaryContainer = Color(0xFFE1ECFF)
-val CobaltOnPrimaryContainer = Color(0xFF102A63)
+val PineTertiary = Color(0xFF0D9488)
+val PineOnTertiary = Color(0xFFFFFFFF)
+val PineTertiaryContainer = Color(0xFFCCFBF1)
+val PineOnTertiaryContainer = Color(0xFF134E4A)
 
-val CoralSecondary = Color(0xFFD95663)
-val CoralOnSecondary = Color(0xFFFFFFFF)
-val CoralSecondaryContainer = Color(0xFFFDE7EA)
-val CoralOnSecondaryContainer = Color(0xFF631A23)
-
-val CyanTertiary = Color(0xFF1E8AC0)
-val CyanOnTertiary = Color(0xFFFFFFFF)
-val CyanTertiaryContainer = Color(0xFFDCF2FC)
-val CyanOnTertiaryContainer = Color(0xFF0A3952)
-
-val PorcelainBackground = Color(0xFFF4F7FC)
-val PorcelainSurface = Color(0xFFF4F7FC)
+val PaperBackground = Color(0xFFF8FAFC)
+val PaperSurface = Color(0xFFF8FAFC)
 val SurfaceContainerLowest = Color(0xFFFFFFFF)
-val SurfaceContainerLow = Color(0xFFEDF2F9)
-val SurfaceContainer = Color(0xFFE3EAF4)
-val SurfaceContainerHigh = Color(0xFFD8E2EF)
-val SurfaceContainerHighest = Color(0xFFCFD9E8)
+val SurfaceContainerLow = Color(0xFFF1F5F9)
+val SurfaceContainer = Color(0xFFEBF0F7)
+val SurfaceContainerHigh = Color(0xFFE2E8F0)
+val SurfaceContainerHighest = Color(0xFFD5DFEC)
 
-val InkOnSurface = Color(0xFF101828)
-val SlateOnSurfaceVariant = Color(0xFF4E5B70)
-val OutlineStone = Color(0xFF7B889E)
-val OutlineLinen = Color(0xFFD5DFEC)
+val InkOnSurface = Color(0xFF0F172A)
+val GraphiteOnSurfaceVariant = Color(0xFF475569)
+val OutlineStone = Color(0xFF94A3B8)
+val OutlineHairline = Color(0xFFE2E8F0)
 
-val ErrorCrimson = Color(0xFFC62839)
-val ErrorContainerLight = Color(0xFFFFE5E8)
-val OnErrorContainerLight = Color(0xFF4D0B14)
+val ErrorCrimson = Color(0xFFDC2626)
+val ErrorContainerLight = Color(0xFFFEE2E2)
+val OnErrorContainerLight = Color(0xFF7F1D1D)
 
-// Dark Theme ("Gece Safir" — Deep Midnight Sapphire & Luminous Sky/Coral)
-val CobaltPrimaryDark = Color(0xFF76AEFF)
-val CobaltOnPrimaryDark = Color(0xFF08224E)
-val CobaltPrimaryContainerDark = Color(0xFF193568)
-val CobaltOnPrimaryContainerDark = Color(0xFFDAE8FF)
+// Dark Theme ("Gece Safir OLED")
+val IvoryPrimaryDark = Color(0xFF818CF8)
+val IvoryOnPrimaryDark = Color(0xFF0F1035)
+val IvoryPrimaryContainerDark = Color(0xFF1E2252)
+val IvoryOnPrimaryContainerDark = Color(0xFFE0E7FF)
 
-val CoralSecondaryDark = Color(0xFFF48E94)
-val CoralOnSecondaryDark = Color(0xFF56151E)
-val CoralSecondaryContainerDark = Color(0xFF5A222C)
-val CoralOnSecondaryContainerDark = Color(0xFFFFDADE)
+val TerracottaSecondaryDark = Color(0xFFFB923C)
+val TerracottaOnSecondaryDark = Color(0xFF331404)
+val TerracottaSecondaryContainerDark = Color(0xFF3E2012)
+val TerracottaOnSecondaryContainerDark = Color(0xFFFFEDD5)
 
-val CyanTertiaryDark = Color(0xFF62C5EB)
-val CyanOnTertiaryDark = Color(0xFF053349)
-val CyanTertiaryContainerDark = Color(0xFF113F57)
-val CyanOnTertiaryContainerDark = Color(0xFFD2F1FC)
+val SageTertiaryDark = Color(0xFF2DD4BF)
+val SageOnTertiaryDark = Color(0xFF042F2E)
+val SageTertiaryContainerDark = Color(0xFF113537)
+val SageOnTertiaryContainerDark = Color(0xFFCCFBF1)
 
-val SapphireBackground = Color(0xFF0B1020)
-val SapphireSurface = Color(0xFF0B1020)
-val NightSurfaceLowest = Color(0xFF070B17)
-val NightSurfaceLow = Color(0xFF121A2E)
-val NightSurfaceContainer = Color(0xFF18223A)
-val NightSurfaceHigh = Color(0xFF202C49)
-val NightSurfaceHighest = Color(0xFF293758)
+val ObsidianBackground = Color(0xFF0B0F19)
+val ObsidianSurface = Color(0xFF0B0F19)
+val NightSurfaceLowest = Color(0xFF111827)
+val NightSurfaceLow = Color(0xFF151E30)
+val NightSurfaceContainer = Color(0xFF1B253A)
+val NightSurfaceHigh = Color(0xFF23304A)
+val NightSurfaceHighest = Color(0xFF2D3C5C)
 
-val IceOnSurfaceDark = Color(0xFFEEF3FA)
-val CoolGrayOnSurfaceVariantDark = Color(0xFFA2B1C9)
-val OutlineDark = Color(0xFF647494)
-val OutlineVariantDark = Color(0xFF293654)
+val ParchmentOnSurfaceDark = Color(0xFFF8FAFC)
+val WarmStoneOnSurfaceVariantDark = Color(0xFF94A3B8)
+val OutlineDark = Color(0xFF475569)
+val OutlineVariantDark = Color(0xFF222E44)
 
-// Accent tokens for custom lists and book placeholders
-val StarGold = Color(0xFFF09D3C)
-val AccentSlateBlue = Color(0xFF3854AF)
-val AccentPlum = Color(0xFFB24972)
-val AccentSage = Color(0xFF2795C8)
+val ErrorCrimsonDark = Color(0xFFF87171)
+val ErrorContainerDark = Color(0xFF451418)
+val OnErrorContainerDark = Color(0xFFFEE2E2)
 
-// Legacy aliases kept strictly to avoid breaking external imports during refactor
-val ForestPrimary = CobaltPrimary
-val TerracottaSecondary = CoralSecondary
-val GoldTertiary = CyanTertiary
+// Curated tactile accents for stars, custom lists, and editorial details
+val StarGold = Color(0xFFF59E0B)
+val AccentSlateBlue = Color(0xFF3B82F6)
+val AccentPlum = Color(0xFFA855F7)
+val AccentSage = Color(0xFF0D9488)
+val AccentOchre = Color(0xFFF59E0B)
+
+// Semantic aliases preserved for existing callers
+val ForestPrimary = PineTertiary
+val TerracottaSecondary = TerracottaPrimary
+val GoldTertiary = AccentOchre

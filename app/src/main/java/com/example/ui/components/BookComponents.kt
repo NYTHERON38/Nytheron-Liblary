@@ -89,11 +89,11 @@ fun BookCoverImage(
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val palette = listOf(
-        Color(0xFF359DDA) to Color(0xFF284EA3),
-        Color(0xFFE16870) to Color(0xFF9F395C),
-        Color(0xFF3869CA) to Color(0xFF23377C),
-        Color(0xFFF49272) to Color(0xFFC94F62),
-        Color(0xFF4259B8) to Color(0xFFB24972),
+        Color(0xFF2B2D30) to Color(0xFF191A1C),
+        Color(0xFF934834) to Color(0xFF632D1E),
+        Color(0xFF2B5144) to Color(0xFF1A352C),
+        Color(0xFF5A4535) to Color(0xFF392B20),
+        Color(0xFF354359) to Color(0xFF202938),
     )
     val pair = palette[abs(title.hashCode()) % palette.size]
 
@@ -104,8 +104,12 @@ fun BookCoverImage(
             .background(Brush.verticalGradient(listOf(pair.first, pair.second))),
     ) {
         if (!coverUrl.isNullOrBlank()) {
+            val context = androidx.compose.ui.platform.LocalContext.current
             SubcomposeAsyncImage(
-                model = coverUrl,
+                model = coil.request.ImageRequest.Builder(context)
+                    .data(coverUrl)
+                    .crossfade(true)
+                    .build(),
                 contentDescription = "$title kapağı",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -127,8 +131,8 @@ fun BookCoverImage(
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            Color.Black.copy(alpha = 0.22f),
-                            Color.White.copy(alpha = 0.12f),
+                            Color.Black.copy(alpha = 0.24f),
+                            Color.White.copy(alpha = 0.10f),
                             Color.Transparent,
                         )
                     )
@@ -152,16 +156,16 @@ private fun ClothboundPlaceholder(title: String, showTitle: Boolean) {
             ) {
                 Box(
                     modifier = Modifier
-                        .width(20.dp)
-                        .height(1.5.dp)
-                        .background(Color.White.copy(alpha = 0.45f))
+                        .width(18.dp)
+                        .height(1.dp)
+                        .background(Color(0xFFF3EFE6).copy(alpha = 0.45f))
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = title,
                     fontFamily = LoraFontFamily,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFFF6F9FF),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = Color(0xFFF5F2EA),
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -169,16 +173,16 @@ private fun ClothboundPlaceholder(title: String, showTitle: Boolean) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
-                        .width(20.dp)
-                        .height(1.5.dp)
-                        .background(Color.White.copy(alpha = 0.45f))
+                        .width(18.dp)
+                        .height(1.dp)
+                        .background(Color(0xFFF3EFE6).copy(alpha = 0.45f))
                 )
             }
         } else {
             Icon(
                 imageVector = Icons.Outlined.AutoStories,
                 contentDescription = null,
-                tint = Color(0xFFF6F9FF).copy(alpha = 0.78f),
+                tint = Color(0xFFF5F2EA).copy(alpha = 0.78f),
                 modifier = Modifier.size(22.dp),
             )
         }

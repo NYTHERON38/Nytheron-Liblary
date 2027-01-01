@@ -2,15 +2,17 @@
   "entities": {
     "UserProfile": {
       "title": "User Profile",
-      "description": "Private user profile, annual book goal, and daily reading goals stored per authenticated user.",
+      "description": "User profile, contact email (visible only to owner and verified admin), annual book goal, and daily reading goals stored per authenticated user.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
         "displayName": { "type": "string", "description": "Reader display name." },
+        "email": { "type": "string", "description": "Optional Google account email (strictly owner/admin read-only)." },
         "photoUrl": { "type": "string", "description": "Optional profile photo URL." },
         "readingGoal": { "type": "integer", "description": "Annual book reading goal (1-500)." },
         "dailyPageGoal": { "type": "integer", "description": "Optional daily page reading goal (1-1000)." },
         "dailyMinuteGoal": { "type": "integer", "description": "Optional daily reading duration goal in minutes (1-600)." },
+        "lastActiveAt": { "type": "string", "format": "date-time", "description": "Optional last active server timestamp set via FieldValue.serverTimestamp()." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -170,6 +172,88 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
       },
       "required": ["userId", "title", "author", "priority", "purchased", "createdAt", "updatedAt"]
+    },
+    "CommunityBook": {
+      "title": "CommunityBook",
+      "description": "Shared reader-contributed catalog entry so missing Turkish books added by any reader become searchable for everyone (no PII).",
+      "type": "object",
+      "properties": {
+        "bookId": { "type": "string", "description": "Sanitized catalog book ID." },
+        "title": { "type": "string", "description": "Book title." },
+        "author": { "type": "string", "description": "Author name." },
+        "coverUrl": { "type": "string", "description": "Optional HTTPS cover image URL." },
+        "pageCount": { "type": "integer", "description": "Optional page count." },
+        "publishYear": { "type": "integer", "description": "Optional publish year." },
+        "isbn": { "type": "string", "description": "Optional ISBN-10/13." },
+        "description": { "type": "string", "description": "Optional book summary." },
+        "sourceHost": { "type": "string", "description": "Optional bookstore source host." },
+        "addedByUserId": { "type": "string", "description": "UID of contributing reader." },
+        "visibility": { "type": "string", "enum": ["public"], "description": "Public visibility for signed-in readers." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["bookId", "title", "author", "addedByUserId", "visibility", "createdAt", "updatedAt"]
+    },
+    "ClubProfile": {
+      "title": "ClubProfile",
+      "description": "Zero-PII reader card for the Reading Club friends list, streak badges, and monthly/yearly leaderboard.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "currentStreakDays": { "type": "integer" },
+        "longestStreakDays": { "type": "integer" },
+        "monthlyPages": { "type": "integer" },
+        "monthlyBooks": { "type": "integer" },
+        "yearlyBooks": { "type": "integer" },
+        "totalPagesRead": { "type": "integer" },
+        "dailyPageGoal": { "type": "integer" },
+        "dailyMinuteGoal": { "type": "integer" },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "currentStreakDays", "longestStreakDays", "monthlyPages", "monthlyBooks", "yearlyBooks", "totalPagesRead", "visibility", "updatedAt"]
+    },
+    "ClubActivity": {
+      "title": "ClubActivity",
+      "description": "Zero-PII friend activity feed entry (finished books, ratings, streak milestones).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userPhotoUrl": { "type": "string" },
+        "activityType": { "type": "string", "enum": ["finished_book", "milestone_streak", "started_book", "rated_book"] },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "bookAuthor": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "rating": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "note": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "activityType", "visibility", "createdAt"]
+    },
+    "BookRecommendation": {
+      "title": "BookRecommendation",
+      "description": "Zero-PII friend-to-friend or club-wide book recommendation.",
+      "type": "object",
+      "properties": {
+        "fromUserId": { "type": "string" },
+        "fromUserName": { "type": "string" },
+        "toUserId": { "type": "string" },
+        "toUserName": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "bookAuthor": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "message": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUserId", "fromUserName", "toUserId", "toUserName", "bookId", "bookTitle", "bookAuthor", "message", "visibility", "createdAt"]
     }
   },
   "firestore": {
@@ -208,6 +292,22 @@
     "/bookReviews/{reviewId}": {
       "schema": { "$ref": "#/entities/BookReview" },
       "description": "Community book reviews and ratings without PII."
+    },
+    "/communityCatalog/{bookId}": {
+      "schema": { "$ref": "#/entities/CommunityBook" },
+      "description": "Shared reader-contributed book catalog for signed-in users without PII."
+    },
+    "/clubProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/ClubProfile" },
+      "description": "Zero-PII public reader streak & leaderboard profiles for the Reading Club."
+    },
+    "/clubActivities/{activityId}": {
+      "schema": { "$ref": "#/entities/ClubActivity" },
+      "description": "Zero-PII friend reading feed events."
+    },
+    "/bookRecommendations/{recId}": {
+      "schema": { "$ref": "#/entities/BookRecommendation" },
+      "description": "Zero-PII friend book recommendations."
     }
   }
 }

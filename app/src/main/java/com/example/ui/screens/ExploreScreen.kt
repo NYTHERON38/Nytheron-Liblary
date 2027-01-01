@@ -48,10 +48,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -61,13 +57,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.theme.NytheronBrandCoral
-import com.example.ui.theme.NytheronBrandCyan
-import com.example.ui.theme.NytheronBrandGradientColors
 import com.example.data.model.CatalogBook
 import com.example.data.model.DefaultExploreCategories
 import com.example.data.model.ExploreCategory
-import com.example.data.model.ReadingStatus
 import com.example.data.model.UserBook
 import com.example.ui.components.BookCoverImage
 import com.example.ui.components.EmptyShelfState
@@ -79,18 +71,24 @@ import com.example.ui.viewmodel.ExploreUiState
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.data.model.SearchFilters
+import com.example.data.model.SearchLanguageFilter
 import com.example.data.model.SearchSortOption
 import com.example.data.model.SearchYearFilter
 
@@ -110,6 +108,9 @@ fun ExploreScreen(
     onLoadMore: () -> Unit,
     onBookClick: (CatalogBook) -> Unit,
     onQuickBookmark: (CatalogBook) -> Unit,
+    onToggleLanguageScope: () -> Unit = {},
+    onSwitchToGlobalSearch: () -> Unit = {},
+    onOpenManualAdd: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -126,34 +127,11 @@ fun ExploreScreen(
                 .background(MaterialTheme.colorScheme.background),
             contentPadding = PaddingValues(bottom = 28.dp),
         ) {
-            // Modern brand header matching the N-book logo
+            // Clean editorial header without ambient glow gradients
             item(key = "header") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .drawBehind {
-                            if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                            val cyanRadius = (size.width * 0.65f).coerceAtLeast(1f)
-                            val coralRadius = (size.width * 0.55f).coerceAtLeast(1f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(NytheronBrandCyan.copy(alpha = 0.14f), Color.Transparent),
-                                    center = Offset(size.width * 0.08f, size.height * 0.15f),
-                                    radius = cyanRadius,
-                                ),
-                                radius = cyanRadius,
-                                center = Offset(size.width * 0.08f, size.height * 0.15f),
-                            )
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(NytheronBrandCoral.copy(alpha = 0.12f), Color.Transparent),
-                                    center = Offset(size.width * 0.92f, size.height * 0.18f),
-                                    radius = coralRadius,
-                                ),
-                                radius = coralRadius,
-                                center = Offset(size.width * 0.92f, size.height * 0.18f),
-                            )
-                        }
                         .padding(horizontal = 20.dp)
                         .padding(top = 18.dp, bottom = 12.dp),
                 ) {
@@ -164,13 +142,12 @@ fun ExploreScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(11.dp),
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFFEFEFE),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                                shadowElevation = 2.dp,
+                                shape = RoundedCornerShape(11.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.size(38.dp),
                             ) {
                                 Image(
@@ -179,58 +156,78 @@ fun ExploreScreen(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(4.dp),
+                                        .padding(5.dp),
                                 )
                             }
-                            Column {
-                                Text(
-                                    text = "Keşfet",
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(36.dp)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Brush.horizontalGradient(NytheronBrandGradientColors)),
-                                )
-                            }
+                            Text(
+                                text = "Keşfet",
+                                style = MaterialTheme.typography.displayMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
                         }
 
+                        val isGlobalMode = uiState.searchFilters.language == SearchLanguageFilter.ALL
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            color = if (isGlobalMode) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isGlobalMode) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleLanguageScope)
+                                .testTag("toggle_language_scope_button"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Public,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp),
+                                    contentDescription = "Katalog dil kapsamını değiştir",
+                                    tint = if (isGlobalMode) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(15.dp),
                                 )
                                 Text(
-                                    text = "Türkçe",
+                                    text = uiState.searchFilters.language.labelTr,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (isGlobalMode) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                 )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Dünya ve Türk yazarlarından yalnızca Türkçe baskılar",
+                        text = if (uiState.searchFilters.language == SearchLanguageFilter.ALL) {
+                            "Tüm diller ve uluslararası kitap arşivi"
+                        } else {
+                            "Türkçe ve dünya edebiyatından güncel baskılar"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Search Bar + prominent Scanner & Filter buttons
+                    // Crisp editorial Search Bar + Scanner & Filter buttons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -252,7 +249,7 @@ fun ExploreScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
                                     contentDescription = "Ara",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             },
                             trailingIcon = {
@@ -269,10 +266,10 @@ fun ExploreScreen(
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                             ),
@@ -289,9 +286,9 @@ fun ExploreScreen(
                         )
 
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.size(52.dp),
                         ) {
                             IconButton(
@@ -303,22 +300,22 @@ fun ExploreScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.QrCodeScanner,
                                     contentDescription = "Barkod ile kitap ara",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = if (uiState.searchFilters.activeCount > 0) {
-                                MaterialTheme.colorScheme.secondary
+                                MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLowest
                             },
                             border = BorderStroke(
                                 1.dp,
                                 if (uiState.searchFilters.activeCount > 0) {
-                                    MaterialTheme.colorScheme.secondary
+                                    MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant
                                 },
@@ -335,8 +332,8 @@ fun ExploreScreen(
                                     badge = {
                                         if (uiState.searchFilters.activeCount > 0) {
                                             Badge(
-                                                containerColor = MaterialTheme.colorScheme.tertiary,
-                                                contentColor = MaterialTheme.colorScheme.onTertiary,
+                                                containerColor = MaterialTheme.colorScheme.secondary,
+                                                contentColor = MaterialTheme.colorScheme.onSecondary,
                                             ) {
                                                 Text("${uiState.searchFilters.activeCount}")
                                             }
@@ -349,7 +346,7 @@ fun ExploreScreen(
                                         tint = if (uiState.searchFilters.activeCount > 0) {
                                             MaterialTheme.colorScheme.onPrimary
                                         } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            MaterialTheme.colorScheme.onSurface
                                         },
                                     )
                                 }
@@ -489,6 +486,37 @@ fun ExploreScreen(
                 }
             }
 
+            if (uiState.isSearchMode && uiState.usedGlobalFallback && !uiState.isLoading) {
+                item(key = "global_fallback_notice") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                            .testTag("global_fallback_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Türkçe baskı kaydı bulunamadığı için global katalog sonuçları gösteriliyor.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Loading state
             if (uiState.isLoading && uiState.books.isEmpty()) {
                 item(key = "loading") {
@@ -520,8 +548,12 @@ fun ExploreScreen(
             } else if (uiState.books.isEmpty()) {
                 item(key = "empty") {
                     EmptyShelfState(
-                        title = "Sonuç bulunamadı",
-                        subtitle = "Farklı bir yazar veya kitap adı (ör. Jack London, J.K. Rowling, Sabahattin Ali) ile tekrar deneyin.",
+                        title = "Katalogda doğrudan eşleşme yok",
+                        subtitle = if (uiState.isSearchMode) {
+                            "Aşağıdan kitap linkiyle veya elle ekleyebilir, barkod tarayabilir ya da Tüm Dünya kataloğuna geçebilirsiniz."
+                        } else {
+                            "Farklı bir yazar veya kitap adı ile tekrar deneyin."
+                        },
                         actionLabel = if (uiState.isSearchMode) "Aramayı Temizle" else null,
                         onAction = if (uiState.isSearchMode) onClearSearch else null,
                     )
@@ -567,10 +599,35 @@ fun ExploreScreen(
                     }
                 }
             }
+
+            if (uiState.isSearchMode && uiState.searchQuery.trim().length >= 2) {
+                if (!uiState.isLoading) {
+                    item(key = "search_rescue_card") {
+                        SearchRescueCard(
+                            query = uiState.searchQuery.trim(),
+                            isTurkishOnlyMode = uiState.searchFilters.language == SearchLanguageFilter.TURKISH,
+                            onSwitchToGlobal = {
+                                keyboard?.hide()
+                                onSwitchToGlobalSearch()
+                            },
+                            onOpenScanner = {
+                                keyboard?.hide()
+                                onOpenScanner()
+                            },
+                            onOpenManualAdd = {
+                                keyboard?.hide()
+                                onOpenManualAdd(uiState.searchQuery.trim())
+                            },
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 
     if (showFilterSheet) {
+        var draftLanguage by remember(uiState.searchFilters) { mutableStateOf(uiState.searchFilters.language) }
         var draftYear by remember(uiState.searchFilters) { mutableStateOf(uiState.searchFilters.yearRange) }
         var draftSort by remember(uiState.searchFilters) { mutableStateOf(uiState.searchFilters.sort) }
 
@@ -603,11 +660,30 @@ fun ExploreScreen(
                     }
                 }
 
-                Text(
-                    text = "Katalog yalnızca Türkçe eserleri ve Türkçe baskıları gösterir.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Katalog Kapsamı", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SearchLanguageFilter.entries.forEach { option ->
+                            FilterChip(
+                                selected = draftLanguage == option,
+                                onClick = { draftLanguage = option },
+                                label = { Text(option.labelTr) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (draftLanguage == SearchLanguageFilter.ALL) {
+                            "Tüm dillerdeki ve uluslararası baskılardaki kitapları gösterir."
+                        } else {
+                            "Öncelikle Türkçe baskıları gösterir; bulunamazsa global kataloğu tarar."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Yayın Yılı", style = MaterialTheme.typography.titleSmall)
@@ -645,6 +721,7 @@ fun ExploreScreen(
                     onClick = {
                         onUpdateFilters(
                             SearchFilters(
+                                language = draftLanguage,
                                 yearRange = draftYear,
                                 sort = draftSort,
                             )
@@ -658,6 +735,95 @@ fun ExploreScreen(
                         .testTag("apply_filters_button"),
                 ) {
                     Text("Filtreleri Uygula")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchRescueCard(
+    query: String,
+    isTurkishOnlyMode: Boolean,
+    onSwitchToGlobal: () -> Unit,
+    onOpenScanner: () -> Unit,
+    onOpenManualAdd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Aradığın kitap listede yok mu?",
+                fontFamily = LoraFontFamily,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "“$query” için kitapçı linkini yapıştırıp kapak ve bilgileri otomatik çekebilir, barkod okutabilir veya topluluk kataloğuna ekleyebilirsin.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onOpenManualAdd,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("explore_manual_add_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Link ile veya Manuel Ekle")
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isTurkishOnlyMode) {
+                    FilledTonalButton(
+                        onClick = onSwitchToGlobal,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("explore_switch_global_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tüm Dünya", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onOpenScanner,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("explore_rescue_scan_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCodeScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Barkod Tara", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -737,12 +903,12 @@ private fun ExploreBookRowCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("explore_book_card_${book.bookId}"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier

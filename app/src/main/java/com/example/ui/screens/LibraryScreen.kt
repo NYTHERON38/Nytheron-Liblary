@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,15 +21,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -55,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CatalogBook
+import com.example.data.model.ReadingStatsSummary
 import com.example.data.model.ReadingStatus
+import com.example.data.model.StreakMilestone
 import com.example.data.model.UiState
 import com.example.data.model.UserBook
 import com.example.ui.components.BookCoverImage
@@ -87,6 +94,11 @@ fun LibraryScreen(
     onOpenVocabulary: () -> Unit = {},
     onOpenWishlist: () -> Unit = {},
     onOpenManualAdd: () -> Unit = {},
+    readingStats: ReadingStatsSummary? = null,
+    dailyPageGoal: Int = 25,
+    dailyMinuteGoal: Int = 20,
+    onOpenDailyCheckIn: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedFilter by remember { mutableStateOf(ShelfFilter.ALL) }
@@ -149,6 +161,129 @@ fun LibraryScreen(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Manuel Ekle", maxLines = 1)
+                }
+            }
+        }
+
+        // Duolingo-style daily streak check-in banner
+        if (readingStats != null) {
+            item(key = "daily_streak_banner") {
+                val safePageGoal = dailyPageGoal.coerceAtLeast(1)
+                val safeMinGoal = dailyMinuteGoal.coerceAtLeast(1)
+                val progress = maxOf(
+                    (readingStats.todayPages.toFloat() / safePageGoal.toFloat()).coerceIn(0f, 1f),
+                    (readingStats.todayMinutes.toFloat() / safeMinGoal.toFloat()).coerceIn(0f, 1f),
+                )
+                val nextTarget = StreakMilestone.nextTarget(readingStats.currentStreak)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (readingStats.todayGoalCompleted) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (readingStats.todayGoalCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 10.dp)
+                        .testTag("library_daily_streak_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = if (readingStats.todayGoalCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = if (readingStats.todayGoalCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = "${readingStats.currentStreak} Günlük Seri",
+                                        fontFamily = LoraFontFamily,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (readingStats.todayGoalCompleted) {
+                                            "Bugünkü hedef tamamlandı • ${readingStats.todayPages} sayfa"
+                                        } else {
+                                            "Bugün: ${readingStats.todayPages}/$safePageGoal sayfa • ${readingStats.todayMinutes}/$safeMinGoal dk"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (nextTarget != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = "Hedef: ${nextTarget.days}g",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(99.dp)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onOpenDailyCheckIn,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("library_daily_checkin_button"),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Sayfa / Dk Gir", maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenAnalytics,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("library_analytics_button"),
+                            ) {
+                                Icon(Icons.Rounded.BarChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Seri & Analiz", maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -353,7 +488,7 @@ private fun QuickShortcutPill(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .height(48.dp)
             .clip(RoundedCornerShape(999.dp))
@@ -426,12 +561,12 @@ private fun ShelfBookCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("shelf_book_${userBook.bookId}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier

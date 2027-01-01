@@ -65,11 +65,18 @@ interface OpenLibraryApi {
         @Query("limit") limit: Int = 20,
         @Query("sort") sort: String? = null,
         @Query("fields") fields: String = SEARCH_FIELDS,
+        @Query("lang") lang: String? = null,
     ): OpenLibrarySearchResponse
 
     @GET("works/{workId}.json")
     suspend fun getWorkDetailsRaw(
         @Path("workId") workId: String,
+    ): okhttp3.ResponseBody
+
+    @GET("works/{workId}/editions.json")
+    suspend fun getWorkEditionsRaw(
+        @Path("workId") workId: String,
+        @Query("limit") limit: Int = 50,
     ): okhttp3.ResponseBody
 
     companion object {
@@ -81,10 +88,10 @@ interface OpenLibraryApi {
                 "editions.isbn,editions.publish_year,editions.number_of_pages,editions.publisher"
 
         fun coverMediumUrl(coverId: Long?): String? =
-            coverId?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" }
+            coverId?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg?default=false" }
 
         fun coverLargeUrl(coverId: Long?): String? =
-            coverId?.let { "https://covers.openlibrary.org/b/id/$it-L.jpg" }
+            coverId?.let { "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false" }
 
         fun create(): OpenLibraryApi {
             val logging = HttpLoggingInterceptor().apply {

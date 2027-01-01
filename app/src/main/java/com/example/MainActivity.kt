@@ -10,24 +10,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.configureAppCheck
 import com.example.data.model.AppThemeMode
 import com.example.data.preferences.ThemePreferences
 import com.example.ui.navigation.KitaplikApp
 import com.example.ui.theme.KitaplikTheme
-import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        runCatching {
-            if (FirebaseApp.getApps(this).isEmpty()) {
-                FirebaseApp.initializeApp(this)
-            }
-        }.onFailure { err ->
-            Log.e("NytheronStartup", "Firebase initialization failed", err)
-        }
+        // Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
+        configureAppCheck(this, intent)
         runCatching { enableEdgeToEdge() }
             .onFailure { err -> Log.w("NytheronStartup", "enableEdgeToEdge failed", err) }
         setContent {

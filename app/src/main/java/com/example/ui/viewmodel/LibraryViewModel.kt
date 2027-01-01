@@ -5,14 +5,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.LibraryRepository
 import com.example.data.model.BookQuote
+import com.example.data.model.BookRecommendation
 import com.example.data.model.BookReview
 import com.example.data.model.CatalogBook
+import com.example.data.model.ClubActivity
+import com.example.data.model.ClubActivityType
+import com.example.data.model.ClubProfile
 import com.example.data.model.ListColorKey
 import com.example.data.model.PageReadingNote
 import com.example.data.model.QuoteThemeKey
 import com.example.data.model.ReadingList
 import com.example.data.model.ReadingSession
+import com.example.data.model.ReadingStatsSummary
 import com.example.data.model.ReadingStatus
+import com.example.data.model.StreakMilestone
 import com.example.data.model.UiState
 import com.example.data.model.UserBook
 import com.example.data.model.UserProfile
@@ -20,6 +26,8 @@ import com.example.data.model.VocabEntry
 import com.example.data.model.WishlistItem
 import com.example.data.model.WishlistPriority
 import com.example.data.model.sanitizeBookId
+import com.example.data.remote.CatalogRepository
+import com.example.ui.utils.ImportedCsvBook
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -34,12 +42,15 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class LibraryViewModel(
     private val repository: LibraryRepository,
     private val currentUserId: String,
     private val userDisplayName: String,
     private val userPhotoUrl: String?,
+    private val userEmail: String? = null,
+    private val catalogRepository: CatalogRepository = CatalogRepository(),
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -162,6 +173,45 @@ class LibraryViewModel(
             initialValue = UiState.Loading,
         )
 
+    val clubProfilesState: StateFlow<UiState<List<ClubProfile>>> = repository.observeClubProfiles(currentUserId)
+        .map<List<ClubProfile>, UiState<List<ClubProfile>>> { UiState.Success(it) }
+        .catch { error ->
+            val root = unwrapFirestoreErrorOrThrow(error)
+            Log.w(TAG, "Error observing club profiles", root)
+            emit(UiState.Error(root.message ?: "Okuma kulübü profilleri yüklenemedi."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading,
+        )
+
+    val clubActivitiesState: StateFlow<UiState<List<ClubActivity>>> = repository.observeClubActivities(currentUserId)
+        .map<List<ClubActivity>, UiState<List<ClubActivity>>> { UiState.Success(it) }
+        .catch { error ->
+            val root = unwrapFirestoreErrorOrThrow(error)
+            Log.w(TAG, "Error observing club activities", root)
+            emit(UiState.Error(root.message ?: "Kulüp akışı yüklenemedi."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading,
+        )
+
+    val bookRecommendationsState: StateFlow<UiState<List<BookRecommendation>>> = repository.observeBookRecommendations(currentUserId)
+        .map<List<BookRecommendation>, UiState<List<BookRecommendation>>> { UiState.Success(it) }
+        .catch { error ->
+            val root = unwrapFirestoreErrorOrThrow(error)
+            Log.w(TAG, "Error observing book recommendations", root)
+            emit(UiState.Error(root.message ?: "Kitap önerileri yüklenemedi."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading,
+        )
+
     private val _activeBookReviewsState = MutableStateFlow<UiState<List<BookReview>>>(UiState.Loading)
     val activeBookReviewsState: StateFlow<UiState<List<BookReview>>> = _activeBookReviewsState.asStateFlow()
     private var reviewsJob: Job? = null
@@ -172,6 +222,7 @@ class LibraryViewModel(
             repository.ensureUserProfile(
                 displayName = userDisplayName.ifBlank { "Okur" },
                 photoUrl = userPhotoUrl,
+                email = userEmail,
             )
         }
     }
@@ -202,12 +253,41 @@ class LibraryViewModel(
         return current.firstOrNull { it.bookId == cleanId || it.id == cleanId }
     }
 
+    private fun currentReaderDisplayName(): String =
+        (profileState.value as? UiState.Success)?.data?.displayName?.takeIf { it.isNotBlank() }
+            ?: userDisplayName.ifBlank { "Okur" }
+
+    private fun currentReaderPhotoUrl(): String? =
+        (profileState.value as? UiState.Success)?.data?.photoUrl ?: userPhotoUrl
+
     fun setBookStatus(book: CatalogBook, status: ReadingStatus) {
         val existing = findUserBook(book.bookId)
         viewModelScope.launch {
             repository.upsertBookStatus(book, status, existing)
                 .onSuccess {
                     _messages.tryEmit("“${book.title.take(28)}” → ${status.labelTr}")
+                    if (status == ReadingStatus.READ && existing?.readingStatus != ReadingStatus.READ) {
+                        repository.postClubActivity(
+                            userName = currentReaderDisplayName(),
+                            userPhotoUrl = currentReaderPhotoUrl(),
+                            type = ClubActivityType.FINISHED_BOOK,
+                            bookId = book.bookId,
+                            bookTitle = book.title,
+                            bookAuthor = book.author,
+                            coverUrl = existing?.coverUrl ?: book.coverUrl,
+                            rating = existing?.rating?.toInt()?.takeIf { it > 0 },
+                        )
+                    } else if (status == ReadingStatus.READING && existing?.readingStatus != ReadingStatus.READING) {
+                        repository.postClubActivity(
+                            userName = currentReaderDisplayName(),
+                            userPhotoUrl = currentReaderPhotoUrl(),
+                            type = ClubActivityType.STARTED_BOOK,
+                            bookId = book.bookId,
+                            bookTitle = book.title,
+                            bookAuthor = book.author,
+                            coverUrl = existing?.coverUrl ?: book.coverUrl,
+                        )
+                    }
                 }
                 .onFailure {
                     _messages.tryEmit("Kaydedilirken bir hata oluştu.")
@@ -222,6 +302,18 @@ class LibraryViewModel(
                 .onSuccess {
                     val text = if (rating > 0) "Puanınız kaydedildi: $rating/5" else "Puan kaldırıldı"
                     _messages.tryEmit(text)
+                    if (rating >= 1) {
+                        repository.postClubActivity(
+                            userName = currentReaderDisplayName(),
+                            userPhotoUrl = currentReaderPhotoUrl(),
+                            type = ClubActivityType.RATED_BOOK,
+                            bookId = book.bookId,
+                            bookTitle = book.title,
+                            bookAuthor = book.author,
+                            coverUrl = existing?.coverUrl ?: book.coverUrl,
+                            rating = rating,
+                        )
+                    }
                 }
                 .onFailure {
                     _messages.tryEmit("Puan kaydedilemedi.")
@@ -263,6 +355,111 @@ class LibraryViewModel(
                 }
                 .onFailure {
                     _messages.tryEmit("Notlar kaydedilemedi.")
+                }
+        }
+    }
+
+    fun updateBookCover(book: CatalogBook, newCoverUrl: String) {
+        val existing = findUserBook(book.bookId)
+        viewModelScope.launch {
+            if (existing == null) {
+                repository.upsertBookStatus(book.copy(coverUrl = newCoverUrl), ReadingStatus.WANT_TO_READ, null)
+            }
+            repository.updateBookCover(book.bookId, newCoverUrl)
+                .onSuccess {
+                    _messages.tryEmit("Kitap kapağı güncellendi.")
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Kapak güncellenemedi.")
+                }
+        }
+    }
+
+    fun logDailyCheckIn(
+        bookId: String,
+        bookTitle: String,
+        pagesRead: Int,
+        minutesRead: Int,
+    ) {
+        val existing = if (bookId.isNotBlank() && bookId != "daily_reading") findUserBook(bookId) else null
+        viewModelScope.launch {
+            repository.logDailyCheckIn(
+                bookId = bookId,
+                bookTitle = bookTitle,
+                pagesRead = pagesRead,
+                minutesRead = minutesRead,
+                existingBook = existing,
+            ).onSuccess {
+                val summary = buildString {
+                    if (pagesRead > 0) append("$pagesRead sayfa")
+                    if (pagesRead > 0 && minutesRead > 0) append(" • ")
+                    if (minutesRead > 0) append("$minutesRead dk")
+                    append(" okumanız kaydedildi!")
+                }
+                _messages.tryEmit(summary)
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Günlük okuma kaydedilemedi.")
+            }
+        }
+    }
+
+    fun syncClubProfile(
+        stats: ReadingStatsSummary,
+        dailyPageGoal: Int,
+        dailyMinuteGoal: Int,
+    ) {
+        viewModelScope.launch {
+            repository.syncClubProfile(
+                displayName = currentReaderDisplayName(),
+                photoUrl = currentReaderPhotoUrl(),
+                stats = stats,
+                dailyPageGoal = dailyPageGoal,
+                dailyMinuteGoal = dailyMinuteGoal,
+            )
+        }
+    }
+
+    fun postStreakMilestoneToClub(milestone: StreakMilestone) {
+        viewModelScope.launch {
+            repository.postClubActivity(
+                userName = currentReaderDisplayName(),
+                userPhotoUrl = currentReaderPhotoUrl(),
+                type = ClubActivityType.MILESTONE_STREAK,
+                streakDays = milestone.days,
+                note = "${milestone.titleTr} rozetine ulaştı!",
+            )
+        }
+    }
+
+    fun sendBookRecommendation(
+        toUserId: String,
+        toUserName: String,
+        book: CatalogBook,
+        message: String,
+    ) {
+        viewModelScope.launch {
+            repository.sendBookRecommendation(
+                fromUserName = currentReaderDisplayName(),
+                toUserId = toUserId,
+                toUserName = toUserName,
+                book = book,
+                message = message,
+            ).onSuccess {
+                _messages.tryEmit("“${book.title.take(26)}” öneriniz paylaşıldı!")
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Öneri gönderilemedi.")
+            }
+        }
+    }
+
+    fun deleteBookRecommendation(recId: String) {
+        viewModelScope.launch {
+            repository.deleteBookRecommendation(recId)
+                .onSuccess {
+                    _messages.tryEmit("Öneri kaldırıldı.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Öneri silinemedi.")
                 }
         }
     }
@@ -480,6 +677,9 @@ class LibraryViewModel(
         seriesOrder: Int?,
         coverUrl: String?,
         status: ReadingStatus,
+        description: String? = null,
+        sourceHost: String? = null,
+        shareToCommunityCatalog: Boolean = true,
         onCreated: (CatalogBook) -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -494,6 +694,12 @@ class LibraryViewModel(
                 coverUrl = coverUrl,
                 status = status,
             ).onSuccess { created ->
+                if (shareToCommunityCatalog) {
+                    repository.contributeCommunityBook(
+                        book = created.copy(description = description),
+                        sourceHost = sourceHost,
+                    )
+                }
                 _messages.tryEmit("“${created.title.take(28)}” kitaplığınıza eklendi.")
                 onCreated(created)
             }.onFailure {
@@ -650,6 +856,72 @@ class LibraryViewModel(
                     _messages.tryEmit("Silinemedi.")
                 }
         }
+    }
+
+    fun importBooksFromCsv(importedBooks: List<ImportedCsvBook>) {
+        if (importedBooks.isEmpty()) {
+            _messages.tryEmit("İçe aktarılacak geçerli kitap kaydı bulunamadı.")
+            return
+        }
+        viewModelScope.launch {
+            val existing = (booksState.value as? UiState.Success)?.data.orEmpty()
+            val existingKeys = existing.map {
+                normalizeDedupKey(it.title, it.author)
+            }.toMutableSet()
+            val existingIsbns = existing.mapNotNull { book ->
+                book.isbn?.filter { it.isDigit() }?.takeIf { it.length >= 10 }
+            }.toMutableSet()
+
+            var added = 0
+            var skipped = 0
+            var failed = 0
+            var coverLookups = 0
+
+            for (item in importedBooks.take(200)) {
+                val key = normalizeDedupKey(item.title, item.author)
+                val cleanIsbn = item.isbn?.filter { it.isDigit() }?.takeIf { it.length >= 10 }
+                if (key in existingKeys || (cleanIsbn != null && cleanIsbn in existingIsbns)) {
+                    skipped++
+                    continue
+                }
+                val resolvedCover = if (item.coverUrl.isNullOrBlank() && coverLookups < 15) {
+                    coverLookups++
+                    runCatching {
+                        catalogRepository.resolveCoverForTitleAuthor(
+                            title = item.title,
+                            author = item.author,
+                            isbn = item.isbn,
+                        )
+                    }.getOrNull()
+                } else {
+                    item.coverUrl
+                }
+                repository.importCsvBook(item, resolvedCover)
+                    .onSuccess {
+                        added++
+                        existingKeys.add(key)
+                        if (cleanIsbn != null) existingIsbns.add(cleanIsbn)
+                    }
+                    .onFailure {
+                        failed++
+                    }
+            }
+
+            val summary = when {
+                added > 0 && skipped > 0 -> "$added kitap kitaplığınıza aktarıldı ($skipped zaten mevcuttu)."
+                added > 0 -> "$added kitap kitaplığınıza aktarıldı."
+                skipped > 0 && failed == 0 -> "Dosyadaki tüm kitaplar ($skipped) kitaplığınızda zaten mevcut."
+                else -> "Kitaplar içe aktarılırken bir hata oluştu."
+            }
+            _messages.tryEmit(summary)
+        }
+    }
+
+    private fun normalizeDedupKey(title: String, author: String): String {
+        val tr = Locale.forLanguageTag("tr-TR")
+        val t = title.trim().lowercase(tr).replace(Regex("[^a-zçğıöşü0-9]"), "")
+        val a = author.trim().lowercase(tr).replace(Regex("[^a-zçğıöşü0-9]"), "")
+        return "$t|$a"
     }
 
     private fun unwrapFirestoreErrorOrThrow(error: Throwable): Throwable {

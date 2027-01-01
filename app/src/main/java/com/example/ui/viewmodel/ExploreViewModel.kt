@@ -5,17 +5,19 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.CatalogBook
 import com.example.data.model.DefaultExploreCategories
 import com.example.data.model.ExploreCategory
+import com.example.data.model.SearchFilters
+import com.example.data.model.SearchLanguageFilter
 import com.example.data.remote.CatalogRepository
 import com.example.data.remote.WorkMetadata
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-import com.example.data.model.SearchFilters
 
 data class ExploreUiState(
     val searchQuery: String = "",
@@ -34,17 +36,20 @@ data class ExploreUiState(
     val errorMessage: String? = null,
     val isSearchMode: Boolean = false,
     val sourcesUsed: List<String> = emptyList(),
+    val usedGlobalFallback: Boolean = false,
     val workMetadataCache: Map<String, WorkMetadata> = emptyMap(),
 )
 
 class ExploreViewModel(
     private val catalogRepository: CatalogRepository = CatalogRepository(),
+    private val communityCatalogSearcher: suspend (String) -> List<CatalogBook> = { emptyList() },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ExploreUiState())
     val uiState: StateFlow<ExploreUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var coverModernizeJob: Job? = null
 
     init {
         loadCategory(DefaultExploreCategories.first())
@@ -54,16 +59,23 @@ class ExploreViewModel(
 
     private fun loadWorldSpotlight() {
         viewModelScope.launch {
+            delay(250L)
             catalogRepository.searchBooks(
                 query = "author:\"Jack London\" OR author:\"J. K. Rowling\" OR author:\"Stefan Zweig\" OR author:\"Agatha Christie\" OR author:\"Franz Kafka\" OR author:\"George Orwell\" OR author:\"Leo Tolstoy\" OR author:\"Stephen King\" OR author:\"Victor Hugo\"",
                 page = 1,
                 limit = 16,
                 sortOverride = "readinglog",
+                googleQueryOverride = "Harry Potter 1984 Hayvan Çiftliği Satranç Suç ve Ceza Dönüşüm",
             ).onSuccess { result ->
-                _uiState.update {
-                    it.copy(
-                        worldSpotlight = result.books.filter { b -> b.coverUrl != null }.ifEmpty { result.books },
+                val initial = result.books.filter { b -> b.coverUrl != null }.ifEmpty { result.books }
+                _uiState.update { it.copy(worldSpotlight = initial) }
+                if (initial.isNotEmpty()) {
+                    val modernized = catalogRepository.enrichBooksWithLatestCovers(
+                        books = initial,
+                        forceModernizeOldCovers = true,
+                        maxBooksToEnrich = 8,
                     )
+                    _uiState.update { it.copy(worldSpotlight = modernized) }
                 }
             }
         }
@@ -71,18 +83,29 @@ class ExploreViewModel(
 
     private fun loadTurkishSpotlight() {
         viewModelScope.launch {
+            delay(500L)
             _uiState.update { it.copy(isSpotlightLoading = true) }
             catalogRepository.searchBooks(
                 query = "subject:\"Turkish fiction\" OR author:\"Orhan Pamuk\" OR author:\"Sabahattin Ali\" OR author:\"Yaşar Kemal\" OR author:\"Ahmet Hamdi Tanpınar\"",
                 page = 1,
                 limit = 12,
                 sortOverride = "readinglog",
+                googleQueryOverride = "Kürk Mantolu Madonna Tutunamayanlar İnce Memed Saatleri Ayarlama Enstitüsü Beyaz Kale",
             ).onSuccess { result ->
+                val initial = result.books.filter { b -> b.coverUrl != null }.ifEmpty { result.books }
                 _uiState.update {
                     it.copy(
-                        turkishSpotlight = result.books.filter { b -> b.coverUrl != null }.ifEmpty { result.books },
+                        turkishSpotlight = initial,
                         isSpotlightLoading = false,
                     )
+                }
+                if (initial.isNotEmpty()) {
+                    val modernized = catalogRepository.enrichBooksWithLatestCovers(
+                        books = initial,
+                        forceModernizeOldCovers = true,
+                        maxBooksToEnrich = 8,
+                    )
+                    _uiState.update { it.copy(turkishSpotlight = modernized) }
                 }
             }.onFailure {
                 _uiState.update { it.copy(isSpotlightLoading = false) }
@@ -102,8 +125,9 @@ class ExploreViewModel(
             loadCategory(_uiState.value.selectedCategory)
             return
         }
+        if (newQuery.trim().length < 2) return
         searchJob = viewModelScope.launch {
-            delay(450L)
+            delay(550L)
             executeSearch(query = newQuery, page = 1, append = false)
         }
     }
@@ -124,7 +148,13 @@ class ExploreViewModel(
 
     fun clearSearch() {
         searchJob?.cancel()
-        _uiState.update { it.copy(searchQuery = "", isSearchMode = false) }
+        _uiState.update {
+            it.copy(
+                searchQuery = "",
+                isSearchMode = false,
+                usedGlobalFallback = false,
+            )
+        }
         loadCategory(_uiState.value.selectedCategory)
     }
 
@@ -135,9 +165,26 @@ class ExploreViewModel(
                 selectedCategory = category,
                 searchQuery = "",
                 isSearchMode = false,
+                usedGlobalFallback = false,
             )
         }
         loadCategory(category)
+    }
+
+    fun toggleLanguageScope() {
+        val current = _uiState.value.searchFilters
+        val nextLang = if (current.language == SearchLanguageFilter.TURKISH) {
+            SearchLanguageFilter.ALL
+        } else {
+            SearchLanguageFilter.TURKISH
+        }
+        updateFilters(current.copy(language = nextLang))
+    }
+
+    fun switchToGlobalSearch() {
+        val current = _uiState.value.searchFilters
+        if (current.language == SearchLanguageFilter.ALL) return
+        updateFilters(current.copy(language = SearchLanguageFilter.ALL))
     }
 
     fun refresh() {
@@ -163,6 +210,7 @@ class ExploreViewModel(
         if (state.isLoading || state.isLoadingMore || !state.hasMore) return
         val activeQuery = if (state.isSearchMode) state.searchQuery else state.selectedCategory.query
         val sortOverride = if (state.isSearchMode) null else state.selectedCategory.sort
+        val googleOverride = if (state.isSearchMode) null else state.selectedCategory.googleQuery
         if (activeQuery.isBlank()) return
         viewModelScope.launch {
             executeSearch(
@@ -170,12 +218,19 @@ class ExploreViewModel(
                 page = state.currentPage + 1,
                 append = true,
                 sortOverride = sortOverride,
+                googleQueryOverride = googleOverride,
             )
         }
     }
 
     fun fetchMetadataIfNeeded(bookId: String) {
-        if (bookId.startsWith("ab_") || bookId.startsWith("gb_") || _uiState.value.workMetadataCache.containsKey(bookId)) return
+        if (bookId.startsWith("ab_") ||
+            bookId.startsWith("gb_") ||
+            bookId.startsWith("wp_") ||
+            bookId.startsWith("cm_") ||
+            bookId.startsWith("manual_") ||
+            _uiState.value.workMetadataCache.containsKey(bookId)
+        ) return
         viewModelScope.launch {
             catalogRepository.fetchWorkMetadata(bookId)
                 .onSuccess { meta ->
@@ -208,13 +263,19 @@ class ExploreViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLookingUpIsbn = true) }
+            val communityHit = runCatching { communityCatalogSearcher(cleaned).firstOrNull() }.getOrNull()
+            if (communityHit != null) {
+                _uiState.update { it.copy(isLookingUpIsbn = false) }
+                onFound(communityHit)
+                return@launch
+            }
             catalogRepository.findBookByIsbn(cleaned)
                 .onSuccess { book ->
                     _uiState.update { it.copy(isLookingUpIsbn = false) }
                     if (book != null) {
                         onFound(book)
                     } else {
-                        onNotFound("ISBN ($cleaned) için kitap bulunamadı.")
+                        onNotFound("ISBN ($cleaned) için kitap bulunamadı. Linkle veya manuel ekleyebilirsiniz.")
                     }
                 }
                 .onFailure {
@@ -232,6 +293,7 @@ class ExploreViewModel(
                 page = 1,
                 append = false,
                 sortOverride = category.sort,
+                googleQueryOverride = category.googleQuery,
             )
         }
     }
@@ -241,45 +303,111 @@ class ExploreViewModel(
         page: Int,
         append: Boolean,
         sortOverride: String? = null,
+        googleQueryOverride: String? = null,
     ) {
         val activeFilters = _uiState.value.searchFilters
+        val isSearchMode = _uiState.value.isSearchMode
         _uiState.update {
             if (append) it.copy(isLoadingMore = true, errorMessage = null)
-            else it.copy(isLoading = true, errorMessage = null)
+            else it.copy(isLoading = true, errorMessage = null, usedGlobalFallback = false)
         }
-        catalogRepository.searchBooks(
-            query = query,
-            page = page,
-            limit = 20,
-            filters = activeFilters,
-            sortOverride = sortOverride,
-        )
+
+        val (catalogResult, communityMatches) = coroutineScope {
+            val catalogDeferred = async {
+                catalogRepository.searchBooks(
+                    query = query,
+                    page = page,
+                    limit = 20,
+                    filters = activeFilters,
+                    sortOverride = sortOverride,
+                    googleQueryOverride = googleQueryOverride,
+                )
+            }
+            val communityDeferred = if (!append && isSearchMode && query.trim().length >= 2) {
+                async { runCatching { communityCatalogSearcher(query.trim()) }.getOrDefault(emptyList()) }
+            } else {
+                null
+            }
+            catalogDeferred.await() to (communityDeferred?.await().orEmpty())
+        }
+
+        catalogResult
             .onSuccess { result ->
+                val combinedBooks = if (!append && communityMatches.isNotEmpty()) {
+                    val seenKeys = communityMatches.map {
+                        "${it.title.trim().lowercase()}|${it.author.substringBefore(",").trim().lowercase()}"
+                    }.toSet()
+                    communityMatches + result.books.filterNot {
+                        "${it.title.trim().lowercase()}|${it.author.substringBefore(",").trim().lowercase()}" in seenKeys
+                    }
+                } else {
+                    result.books
+                }
+                val combinedSources = buildList {
+                    if (communityMatches.isNotEmpty()) add("Topluluk")
+                    addAll(result.sourcesUsed)
+                }.distinct()
+
                 _uiState.update { prev ->
                     val merged = if (append) {
-                        (prev.books + result.books).distinctBy { it.bookId }
+                        (prev.books + combinedBooks).distinctBy { it.bookId }
                     } else {
-                        result.books
+                        combinedBooks
                     }
                     prev.copy(
                         books = merged,
-                        totalFound = result.totalFound,
+                        totalFound = maxOf(result.totalFound, merged.size),
                         hasMore = result.hasMore,
                         currentPage = page,
-                        sourcesUsed = if (append) (prev.sourcesUsed + result.sourcesUsed).distinct() else result.sourcesUsed,
+                        sourcesUsed = if (append) (prev.sourcesUsed + combinedSources).distinct() else combinedSources,
+                        usedGlobalFallback = if (append) prev.usedGlobalFallback else result.usedGlobalFallback,
                         isLoading = false,
                         isLoadingMore = false,
                         errorMessage = null,
                     )
                 }
+                if (!append && combinedBooks.isNotEmpty()) {
+                    val snapshotIds = combinedBooks.map { it.bookId }
+                    coverModernizeJob?.cancel()
+                    coverModernizeJob = viewModelScope.launch {
+                        val modernized = catalogRepository.enrichBooksWithLatestCovers(
+                            books = combinedBooks,
+                            forceModernizeOldCovers = true,
+                            maxBooksToEnrich = 8,
+                        )
+                        _uiState.update { current ->
+                            if (current.books.take(snapshotIds.size).map { it.bookId } == snapshotIds) {
+                                val byId = modernized.associateBy { it.bookId }
+                                current.copy(books = current.books.map { byId[it.bookId] ?: it })
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }
             }
             .onFailure {
-                _uiState.update { prev ->
-                    prev.copy(
-                        isLoading = false,
-                        isLoadingMore = false,
-                        errorMessage = "İnternet bağlantısı kurulamadı. Lütfen tekrar deneyin.",
-                    )
+                if (!append && communityMatches.isNotEmpty()) {
+                    _uiState.update { prev ->
+                        prev.copy(
+                            books = communityMatches,
+                            totalFound = communityMatches.size,
+                            hasMore = false,
+                            currentPage = 1,
+                            sourcesUsed = listOf("Topluluk"),
+                            isLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = null,
+                        )
+                    }
+                } else {
+                    _uiState.update { prev ->
+                        prev.copy(
+                            isLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = "İnternet bağlantısı kurulamadı. Lütfen tekrar deneyin.",
+                        )
+                    }
                 }
             }
     }

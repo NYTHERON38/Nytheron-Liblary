@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,22 +23,37 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,11 +93,18 @@ import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.StarGold
 import java.util.Locale
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ReadingSession
 import com.example.data.model.computeReadingStats
 import com.example.data.model.formatIsoDateTr
+import com.example.data.preferences.ReminderSettings
+import com.example.notifications.ReadingReminderScheduler
 import com.example.ui.components.ReadingStreakAndChartsSection
+import com.example.ui.utils.ImportedCsvBook
+import com.example.ui.utils.LibraryCsvUtil
+import com.example.widget.NytheronStreakWidgetProvider
 
 @Composable
 fun ProfileScreen(
@@ -95,6 +120,17 @@ fun ProfileScreen(
     onOpenQuotes: () -> Unit = {},
     onOpenVocabulary: () -> Unit = {},
     onOpenWishlist: () -> Unit = {},
+    onOpenAnnualSummary: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
+    onOpenDailyCheckIn: () -> Unit = {},
+    reminderSettings: ReminderSettings = ReminderSettings(),
+    onUpdateReminder: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
+    onUpdateStreakAtRisk: (enabled: Boolean) -> Unit = {},
+    onExportLibraryCsv: () -> Unit = {},
+    onImportLibraryCsv: (List<ImportedCsvBook>) -> Unit = {},
+    onNotify: (String) -> Unit = {},
+    isAdmin: Boolean = false,
+    onOpenAdminPanel: () -> Unit = {},
     fallbackName: String,
     fallbackEmail: String,
     fallbackPhotoUrl: String?,
@@ -105,9 +141,41 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var showGoalDialog by remember { mutableStateOf(false) }
     var showDailyGoalDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onUpdateReminder(true, reminderSettings.hour, reminderSettings.minute)
+            onNotify("Günlük okuma hatırlatıcısı ${reminderSettings.formattedTime} için ayarlandı.")
+        } else {
+            onUpdateReminder(false, reminderSettings.hour, reminderSettings.minute)
+            onNotify("Bildirim izni verilmedi. Hatırlatıcı için cihaz ayarlarından izin verebilirsiniz.")
+        }
+    }
+
+    val csvImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val rawText = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+            }.orEmpty()
+            val parsed = LibraryCsvUtil.parseCsvToImportedBooks(rawText)
+            if (parsed.isEmpty()) {
+                onNotify("CSV dosyasında geçerli kitap satırı bulunamadı.")
+            } else {
+                onImportLibraryCsv(parsed)
+            }
+        }.onFailure {
+            onNotify("CSV dosyası okunamadı. Lütfen geçerli bir dosya seçin.")
+        }
+    }
 
     val profile = (profileState as? UiState.Success)?.data
     val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName.ifBlank { "Okur" }
@@ -123,8 +191,8 @@ fun ProfileScreen(
     val ratedBooks = books.filter { it.rating > 0L }
     val avgRating = if (ratedBooks.isNotEmpty()) ratedBooks.map { it.rating.toDouble() }.average() else 0.0
     val myReviews = (myReviewsState as? UiState.Success)?.data.orEmpty()
-    val statsSummary = remember(readingSessions, books) {
-        computeReadingStats(readingSessions, books)
+    val statsSummary = remember(readingSessions, books, dailyPageGoal, dailyMinuteGoal) {
+        computeReadingStats(readingSessions, books, dailyPageGoal, dailyMinuteGoal)
     }
 
     val goalFraction by animateFloatAsState(
@@ -157,9 +225,9 @@ fun ProfileScreen(
         // Profile identity card
         item(key = "identity") {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
@@ -224,15 +292,67 @@ fun ProfileScreen(
             }
         }
 
+        // Verified Admin Panel Entry (rendered strictly for the verified app admin)
+        if (isAdmin) {
+            item(key = "admin_panel_shortcut") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 14.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onOpenAdminPanel)
+                        .testTag("profile_admin_panel_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.14f),
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Yönetici Paneli",
+                                fontFamily = LoraFontFamily,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                            )
+                            Text(
+                                text = "Kayıtlı kullanıcılar, kitaplıkları ve istek listeleri",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.78f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Annual reading goal ring card
         item(key = "goal_card") {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 14.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable { showGoalDialog = true }
                     .testTag("reading_goal_card"),
             ) {
@@ -332,17 +452,125 @@ fun ProfileScreen(
             }
         }
 
-        // Daily page & minute goal + reading speed card
-        item(key = "daily_goals_card") {
+        // Annual Reading Summary Shareable Card Shortcut
+        item(key = "annual_summary_shortcut") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 1.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(top = 14.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenAnnualSummary)
+                    .testTag("profile_annual_summary_card"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoStories,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Okuma Özeti Kartı",
+                            fontFamily = LoraFontFamily,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Yıllık okuma istatistiklerinizi kart olarak oluşturup paylaşın",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Streak Hub, 12 Milestone Animations & Reading Heatmap Shortcut
+        item(key = "analytics_shortcut") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenAnalytics)
+                    .testTag("profile_analytics_card"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Seri, Isı Haritası & LEGENDARY Animasyonlar",
+                            fontFamily = LoraFontFamily,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${statsSummary.currentStreak} gün seri • 10–1000 gün + LEGENDARY, takvim ve 9:16 paylaşım",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenDailyCheckIn,
+                        modifier = Modifier.testTag("profile_quick_checkin_icon"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BarChart,
+                            contentDescription = "Bugünkü okumanı gir",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Daily page & minute goal + reading speed card
+        item(key = "daily_goals_card") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 14.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable { showDailyGoalDialog = true }
                     .testTag("daily_goals_card"),
             ) {
@@ -458,14 +686,14 @@ fun ProfileScreen(
         // Quotes Notebook Card
         item(key = "quotes_shortcut") {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 1.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(top = 16.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable(onClick = onOpenQuotes)
                     .testTag("profile_quotes_card"),
             ) {
@@ -513,12 +741,12 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 1.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable(onClick = onOpenVocabulary)
                         .testTag("profile_vocab_card"),
                 ) {
@@ -545,12 +773,12 @@ fun ProfileScreen(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 1.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable(onClick = onOpenWishlist)
                         .testTag("profile_wishlist_card"),
                 ) {
@@ -579,12 +807,98 @@ fun ProfileScreen(
             }
         }
 
+        // Library CSV Export & Import Card (zero storage permissions)
+        item(key = "library_csv_transfer") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 14.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Kitaplık Yedekleme & Aktarım",
+                        fontFamily = LoraFontFamily,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Kitaplığınızı CSV olarak dışa aktarın veya Nytheron / Goodreads CSV dosyanızdan içe aktarın.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onExportLibraryCsv,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_library_csv_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Dışa Aktar",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                csvImportLauncher.launch(
+                                    arrayOf(
+                                        "text/csv",
+                                        "text/comma-separated-values",
+                                        "application/csv",
+                                        "text/plain",
+                                        "*/*",
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("import_library_csv_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "İçe Aktar",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Theme Mode Selector
         item(key = "theme_selector") {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 1.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
@@ -649,6 +963,339 @@ fun ProfileScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Daily Reading Reminder Card (Play-compliant local notification via AlarmManager.setInexactRepeating)
+        item(key = "daily_reminder_card") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 14.dp)
+                    .testTag("profile_reminder_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column {
+                                Text(
+                                    text = "Günlük Okuma Hatırlatıcısı",
+                                    fontFamily = LoraFontFamily,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = if (reminderSettings.enabled) {
+                                        "Her gün saat ${reminderSettings.formattedTime} civarı hatırlatılır"
+                                    } else {
+                                        "Serini bozmamak için günlük nazik bildirim aç"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = reminderSettings.enabled,
+                            onCheckedChange = { enable ->
+                                if (!enable) {
+                                    onUpdateReminder(false, reminderSettings.hour, reminderSettings.minute)
+                                    onNotify("Günlük okuma hatırlatıcısı kapatıldı.")
+                                } else {
+                                    val needsPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS,
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    if (needsPerm) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        onUpdateReminder(true, reminderSettings.hour, reminderSettings.minute)
+                                        onNotify("Hatırlatıcı her gün ${reminderSettings.formattedTime} için ayarlandı.")
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("reminder_enable_switch"),
+                        )
+                    }
+
+                    androidx.compose.foundation.lazy.LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val presets = listOf(9 to 0, 13 to 0, 20 to 0, 21 to 0, 22 to 30)
+                        items(presets, key = { "${it.first}:${it.second}" }) { (h, m) ->
+                            val selected = reminderSettings.hour == h && reminderSettings.minute == m
+                            val label = String.format(Locale.US, "%02d:%02d", h, m)
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateReminder(reminderSettings.enabled, h, m)
+                                    if (reminderSettings.enabled) {
+                                        onNotify("Hatırlatma saati $label olarak güncellendi.")
+                                    }
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                            )
+                        }
+                    }
+
+                    // Streak-at-Risk Evening Safeguard Switch
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Seri Bozulma Uyarısı (22:15)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Günlük sayfa hedefini girmezsen gece yarısından önce uyarı gönderir.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = reminderSettings.streakAtRiskEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    val needsPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS,
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    if (needsPerm) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        onUpdateStreakAtRisk(true)
+                                        onNotify("Akşam seri bozulma uyarısı açıldı (22:15).")
+                                    }
+                                } else {
+                                    onUpdateStreakAtRisk(false)
+                                    onNotify("Seri bozulma uyarısı kapatıldı.")
+                                }
+                            },
+                            modifier = Modifier.testTag("reminder_at_risk_switch"),
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val needsPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) != PackageManager.PERMISSION_GRANTED
+                            if (needsPerm) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                val sent = ReadingReminderScheduler.sendTestStreakAlert(context)
+                                onNotify(
+                                    if (sent) {
+                                        "Test bildirimi gönderildi!"
+                                    } else {
+                                        "Bildirim gönderilemedi; cihaz bildirim izinlerini kontrol edin."
+                                    }
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("reminder_test_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Test Seri Uyarısı Gönder", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+
+        // Minimalist Modern Home Screen Widget Card
+        item(key = "home_widget_card") {
+            val todayPct = ((statsSummary.todayPages.toFloat() / dailyPageGoal.coerceAtLeast(1).toFloat())
+                .coerceIn(0f, 1f) * 100f).toInt()
+            val isLegendary = statsSummary.currentStreak >= 1000
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 14.dp)
+                    .testTag("profile_widget_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ana Ekran Widget'ı",
+                                fontFamily = LoraFontFamily,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = "Sade ve modern tasarımla serini telefon ana ekranından tek bakışta takip et.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    // Live Minimalist Widget Preview
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF0D1323),
+                                        Color(0xFF131C33),
+                                        Color(0xFF1B2542),
+                                    )
+                                )
+                            )
+                            .padding(16.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "NYTHERON",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = Color(0xFF94A3B8),
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = Color(0xFF26385C),
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isLegendary -> "LEGENDARY"
+                                            statsSummary.todayGoalCompleted -> "Tamamlandı"
+                                            statsSummary.currentStreak > 0 -> "Seri Riskte"
+                                            else -> "Hazır"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = when {
+                                            isLegendary -> Color(0xFFFFD700)
+                                            statsSummary.todayGoalCompleted -> Color(0xFF34D399)
+                                            else -> Color(0xFFFB923C)
+                                        },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (isLegendary) {
+                                    "LEGENDARY • ${statsSummary.currentStreak} Gün"
+                                } else {
+                                    "${statsSummary.currentStreak} Gün Seri"
+                                },
+                                fontFamily = LoraFontFamily,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFFF8FAFC),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Bugün: ${statsSummary.todayPages} / $dailyPageGoal sayfa",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFCBD5E1),
+                                )
+                                Text(
+                                    text = "$todayPct%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFFB923C),
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (todayPct / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(99.dp)),
+                                color = Color(0xFFFB923C),
+                                trackColor = Color(0xFF253352),
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            NytheronStreakWidgetProvider.updateAllWidgets(context)
+                            val requested = NytheronStreakWidgetProvider.requestPinWidget(context)
+                            onNotify(
+                                if (requested) {
+                                    "Ana ekrana widget ekleme penceresi açıldı."
+                                } else {
+                                    "Ana ekrana basılı tut > Widget'lar > Nytheron Library yolunu izleyerek ekleyebilirsiniz."
+                                }
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_add_widget_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Ana Ekrana Widget Ekle", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -933,9 +1580,9 @@ private fun ProfileStatCard(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier.padding(vertical = 14.dp, horizontal = 10.dp),

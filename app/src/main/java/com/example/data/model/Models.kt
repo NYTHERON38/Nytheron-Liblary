@@ -56,6 +56,11 @@ data class CatalogBook(
     val sourceLabel: String? = null,
 )
 
+const val ADMIN_EMAIL: String = "omerfaruktopaloglu38@gmail.com"
+
+fun isAdminEmail(email: String?): Boolean =
+    !email.isNullOrBlank() && email.trim().equals(ADMIN_EMAIL, ignoreCase = true)
+
 /**
  * Firestore document: /users/{userId}
  */
@@ -65,12 +70,26 @@ data class UserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val displayName: String = "",
+    val email: String? = null,
     val photoUrl: String? = null,
     val readingGoal: Long = 24L,
     val dailyPageGoal: Long = 25L,
     val dailyMinuteGoal: Long = 20L,
+    @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+/**
+ * Aggregated read-only snapshot of a reader's library for the Admin Panel.
+ */
+data class AdminUserDetailData(
+    val profile: UserProfile,
+    val books: List<UserBook> = emptyList(),
+    val wishlist: List<WishlistItem> = emptyList(),
+    val readingLists: List<ReadingList> = emptyList(),
+    val quotes: List<BookQuote> = emptyList(),
+    val sessions: List<ReadingSession> = emptyList(),
 )
 
 /**
@@ -180,6 +199,7 @@ data class ExploreCategory(
     val labelTr: String,
     val query: String,
     val sort: String? = null,
+    val googleQuery: String? = null,
 )
 
 val DefaultExploreCategories = listOf(
@@ -188,72 +208,84 @@ val DefaultExploreCategories = listOf(
         labelTr = "Öne Çıkanlar",
         query = "first_publish_year:[1900 TO 2026]",
         sort = "readinglog",
+        googleQuery = "Harry Potter 1984 Küçük Prens Kürk Mantolu Madonna Satranç",
     ),
     ExploreCategory(
         id = "world",
         labelTr = "Dünya Yazarları",
         query = "author:\"Jack London\" OR author:\"J. K. Rowling\" OR author:\"Stefan Zweig\" OR author:\"Agatha Christie\" OR author:\"Franz Kafka\" OR author:\"George Orwell\" OR author:\"Leo Tolstoy\" OR author:\"Stephen King\" OR author:\"Victor Hugo\"",
         sort = "readinglog",
+        googleQuery = "Stefan Zweig George Orwell Franz Kafka Agatha Christie Jack London",
     ),
     ExploreCategory(
         id = "turkish",
         labelTr = "Türk Edebiyatı",
         query = "subject:\"Turkish fiction\" OR subject:\"Turkish literature\" OR author:\"Orhan Pamuk\" OR author:\"Sabahattin Ali\" OR author:\"Yaşar Kemal\" OR author:\"Ahmet Hamdi Tanpınar\" OR author:\"Oğuz Atay\"",
         sort = "readinglog",
+        googleQuery = "Sabahattin Ali Orhan Pamuk Oğuz Atay Yaşar Kemal Zülfü Livaneli",
     ),
     ExploreCategory(
         id = "bestsellers",
         labelTr = "Popüler",
         query = "first_publish_year:[2010 TO 2026]",
         sort = "readinglog",
+        googleQuery = "çok satan roman edebiyat yeni baskı",
     ),
     ExploreCategory(
         id = "selfhelp",
         labelTr = "Kişisel Gelişim",
         query = "subject:\"Self-actualization (Psychology)\" OR subject:\"Conduct of life\" OR subject:\"Success\" OR \"Atomik Alışkanlıklar\" OR \"kişisel gelişim\"",
         sort = "readinglog",
+        googleQuery = "Atomik Alışkanlıklar kişisel gelişim psikoloji başarı",
     ),
     ExploreCategory(
         id = "scifi",
         labelTr = "Bilim Kurgu",
         query = "subject:\"Science fiction\"",
         sort = "readinglog",
+        googleQuery = "Dune Vakıf Cesur Yeni Dünya Fahrenheit 451 bilim kurgu",
     ),
     ExploreCategory(
         id = "fantasy",
         labelTr = "Fantastik",
         query = "subject:\"Fantasy\"",
         sort = "readinglog",
+        googleQuery = "Yüzüklerin Efendisi Harry Potter Hobbit Witcher fantastik roman",
     ),
     ExploreCategory(
         id = "mystery",
         labelTr = "Polisiye",
         query = "subject:\"Mystery\" OR subject:\"Detective\" OR subject:\"Thriller\"",
         sort = "readinglog",
+        googleQuery = "Agatha Christie Ahmet Ümit Sherlock Holmes polisiye gerilim",
     ),
     ExploreCategory(
         id = "history",
         labelTr = "Tarih",
         query = "subject:\"History\"",
         sort = "readinglog",
+        googleQuery = "Sapiens İlber Ortaylı Halil İnalcık tarih",
     ),
     ExploreCategory(
         id = "philosophy",
         labelTr = "Felsefe",
         query = "subject:\"Philosophy\"",
         sort = "readinglog",
+        googleQuery = "Sofie'nin Dünyası Nietzsche Platon Seneca felsefe",
     ),
     ExploreCategory(
         id = "psychology",
         labelTr = "Psikoloji",
         query = "subject:\"Psychology\"",
         sort = "readinglog",
+        googleQuery = "Doğan Cüceloğlu Irvin Yalom Engin Geçtan psikoloji",
     ),
     ExploreCategory(
         id = "biography",
         labelTr = "Biyografi",
         query = "subject:\"Biography\"",
         sort = "readinglog",
+        googleQuery = "biyografi anı hatırat yaşam öyküsü",
     ),
 )
 
@@ -281,8 +313,9 @@ enum class QuoteThemeKey(val key: String, val labelTr: String) {
     }
 }
 
-enum class SearchLanguageFilter(val key: String, val labelTr: String, val queryClause: String) {
+enum class SearchLanguageFilter(val key: String, val labelTr: String, val queryClause: String?) {
     TURKISH("tur", "Türkçe", "language:tur"),
+    ALL("all", "Tüm Dünya", null),
 }
 
 enum class SearchYearFilter(val key: String, val labelTr: String, val queryClause: String?) {
@@ -306,6 +339,7 @@ data class SearchFilters(
 ) {
     val activeCount: Int
         get() = listOf(
+            language != SearchLanguageFilter.TURKISH,
             yearRange != SearchYearFilter.ALL,
             sort != SearchSortOption.RELEVANCE,
         ).count { it }
@@ -449,6 +483,13 @@ data class ReadingStatsSummary(
     val averageDailyPages: Double = 0.0,
     val last7Days: List<DayStat>,
     val topGenres: List<Pair<String, Int>>,
+    val todayGoalCompleted: Boolean = false,
+    val dailyActivityMap: Map<String, Pair<Int, Int>> = emptyMap(),
+    val monthlyPages: Int = 0,
+    val monthlyBooks: Int = 0,
+    val yearlyBooks: Int = 0,
+    val topAuthors: List<Pair<String, Int>> = emptyList(),
+    val monthlyPagesBreakdown: List<Int> = List(12) { 0 },
 )
 
 data class BookFinishEstimate(
@@ -477,24 +518,47 @@ fun formatIsoDateTr(isoDate: String?): String {
 fun computeReadingStats(
     sessions: List<ReadingSession>,
     books: List<UserBook>,
+    dailyPageGoal: Int = 1,
+    dailyMinuteGoal: Int = 1,
 ): ReadingStatsSummary {
     val isoFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
     val dayLabelFormat = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag("tr-TR"))
 
     val minutesByDay = mutableMapOf<String, Int>()
     val pagesByDay = mutableMapOf<String, Int>()
-    val activeDates = mutableSetOf<String>()
     var totalSeconds = 0L
     var totalPages = 0L
     var speedSeconds = 0L
     var speedPages = 0L
 
+    val cal = java.util.Calendar.getInstance()
+    cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+    cal.set(java.util.Calendar.MINUTE, 0)
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+
+    val currentYear = cal.get(java.util.Calendar.YEAR)
+    val currentMonth = cal.get(java.util.Calendar.MONTH) + 1
+    val currentYearMonthPrefix = String.format(java.util.Locale.US, "%04d-%02d", currentYear, currentMonth)
+    val currentYearPrefix = String.format(java.util.Locale.US, "%04d-", currentYear)
+
+    val monthlyPagesBreakdown = MutableList(12) { 0 }
+    var monthlyPages = 0
+
     sessions.forEach { s ->
         if (s.sessionDate.length == 10) {
-            activeDates.add(s.sessionDate)
             val mins = ((s.durationSeconds + 30L) / 60L).toInt().coerceAtLeast(if (s.durationSeconds > 0) 1 else 0)
             minutesByDay[s.sessionDate] = (minutesByDay[s.sessionDate] ?: 0) + mins
             pagesByDay[s.sessionDate] = (pagesByDay[s.sessionDate] ?: 0) + s.pagesRead.toInt()
+            if (s.sessionDate.startsWith(currentYearMonthPrefix)) {
+                monthlyPages += s.pagesRead.toInt()
+            }
+            if (s.sessionDate.startsWith(currentYearPrefix)) {
+                val m = s.sessionDate.substring(5, 7).toIntOrNull()
+                if (m != null && m in 1..12) {
+                    monthlyPagesBreakdown[m - 1] = monthlyPagesBreakdown[m - 1] + s.pagesRead.toInt()
+                }
+            }
         }
         totalSeconds += s.durationSeconds
         totalPages += s.pagesRead
@@ -504,15 +568,24 @@ fun computeReadingStats(
         }
     }
 
-    val cal = java.util.Calendar.getInstance()
-    cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
-    cal.set(java.util.Calendar.MINUTE, 0)
-    cal.set(java.util.Calendar.SECOND, 0)
-    cal.set(java.util.Calendar.MILLISECOND, 0)
+    val safePageGoal = dailyPageGoal.coerceAtLeast(1)
+    val safeMinuteGoal = dailyMinuteGoal.coerceAtLeast(1)
+    val allSessionDates = (minutesByDay.keys + pagesByDay.keys).toSet()
+    val dailyActivityMap = allSessionDates.associateWith { d ->
+        (pagesByDay[d] ?: 0) to (minutesByDay[d] ?: 0)
+    }
+
+    // A day qualifies for the streak when the reader reaches either their daily page goal OR daily minute goal
+    val qualifiedDates = allSessionDates.filter { d ->
+        val p = pagesByDay[d] ?: 0
+        val m = minutesByDay[d] ?: 0
+        p >= safePageGoal || m >= safeMinuteGoal
+    }.toSet()
 
     val todayKey = isoFormat.format(cal.time)
     val todayMinutes = minutesByDay[todayKey] ?: 0
     val todayPages = pagesByDay[todayKey] ?: 0
+    val todayGoalCompleted = todayKey in qualifiedDates
 
     // Reading speed from timed sessions that logged pages
     val pagesPerHour = if (speedPages > 0L && speedSeconds > 0L) {
@@ -545,21 +618,21 @@ fun computeReadingStats(
         sevenCal.add(java.util.Calendar.DAY_OF_YEAR, 1)
     }
 
-    // Current streak (count consecutive days ending today, or yesterday if nothing logged yet today)
+    // Current streak (consecutive goal-completed days ending today, or yesterday if today not finished yet)
     var currentStreak = 0
     val streakCal = cal.clone() as java.util.Calendar
-    if (!activeDates.contains(isoFormat.format(streakCal.time))) {
+    if (!qualifiedDates.contains(isoFormat.format(streakCal.time))) {
         streakCal.add(java.util.Calendar.DAY_OF_YEAR, -1)
     }
-    while (activeDates.contains(isoFormat.format(streakCal.time))) {
+    while (qualifiedDates.contains(isoFormat.format(streakCal.time))) {
         currentStreak++
         streakCal.add(java.util.Calendar.DAY_OF_YEAR, -1)
     }
 
-    // Longest streak across all activeDates
+    // Longest streak across all qualified dates
     var longestStreak = 0
-    if (activeDates.isNotEmpty()) {
-        val sortedDates = activeDates.sorted()
+    if (qualifiedDates.isNotEmpty()) {
+        val sortedDates = qualifiedDates.sorted()
         var run = 0
         var prevMillis: Long? = null
         sortedDates.forEach { d ->
@@ -578,7 +651,28 @@ fun computeReadingStats(
         }
     }
 
-    // Top genres from user's library subjects
+    // Monthly & yearly completed books + top authors + top genres
+    val readBooks = books.filter { it.readingStatus == ReadingStatus.READ }
+    val monthlyBooks = readBooks.count { b ->
+        val dateStr = b.finishedDate?.takeIf { it.length >= 7 }
+            ?: b.updatedAt?.toDate()?.let { isoFormat.format(it) }
+        dateStr?.startsWith(currentYearMonthPrefix) == true
+    }
+    val yearlyBooks = readBooks.count { b ->
+        val dateStr = b.finishedDate?.takeIf { it.length >= 4 }
+            ?: b.updatedAt?.toDate()?.let { isoFormat.format(it) }
+        dateStr?.startsWith(currentYearPrefix) == true
+    }
+    val topAuthors = readBooks
+        .map { it.author.substringBefore(",").trim() }
+        .filter { it.isNotBlank() && it != "Bilinmeyen Yazar" }
+        .groupingBy { it }
+        .eachCount()
+        .entries
+        .sortedByDescending { it.value }
+        .take(5)
+        .map { it.key to it.value }
+
     val genreCounts = mutableMapOf<String, Int>()
     books.forEach { book ->
         book.subjects.take(4).forEach { raw ->
@@ -605,6 +699,13 @@ fun computeReadingStats(
         averageDailyPages = averageDailyPages,
         last7Days = last7,
         topGenres = topGenres,
+        todayGoalCompleted = todayGoalCompleted,
+        dailyActivityMap = dailyActivityMap,
+        monthlyPages = monthlyPages,
+        monthlyBooks = monthlyBooks,
+        yearlyBooks = yearlyBooks,
+        topAuthors = topAuthors,
+        monthlyPagesBreakdown = monthlyPagesBreakdown,
     )
 }
 
@@ -634,6 +735,138 @@ fun estimateBookFinish(
         estimatedDaysLeft = daysLeft,
         estimatedFinishDateTr = formatter.format(finishCal.time),
         pagesPerHour = stats.pagesPerHour,
+    )
+}
+
+data class AnnualReadingSummary(
+    val selectedYear: Int?, // null = Tüm Zamanlar
+    val availableYears: List<Int>,
+    val booksReadCount: Int,
+    val totalPagesRead: Int,
+    val totalMinutesRead: Int,
+    val longestStreakDays: Int,
+    val averageRating: Double,
+    val topAuthor: String?,
+    val topAuthorBookCount: Int,
+    val topGenre: String?,
+    val topBook: UserBook?,
+    val longestBook: UserBook?,
+    val monthlyBookCounts: List<Int>, // 12 items (Jan..Dec) when selectedYear != null
+)
+
+fun computeAnnualReadingSummary(
+    books: List<UserBook>,
+    sessions: List<ReadingSession>,
+    selectedYear: Int?,
+): AnnualReadingSummary {
+    val cal = java.util.Calendar.getInstance()
+    val currentYear = cal.get(java.util.Calendar.YEAR)
+
+    fun extractYear(isoDate: String?): Int? =
+        isoDate?.takeIf { it.length >= 4 }?.take(4)?.toIntOrNull()?.takeIf { it in 1990..2100 }
+
+    fun bookCompletionYear(book: UserBook): Int? {
+        extractYear(book.finishedDate)?.let { return it }
+        val tsDate = book.updatedAt?.toDate() ?: book.createdAt?.toDate()
+        if (tsDate != null) {
+            val c = java.util.Calendar.getInstance().apply { time = tsDate }
+            return c.get(java.util.Calendar.YEAR)
+        }
+        return null
+    }
+
+    val readBooksAll = books.filter { it.readingStatus == ReadingStatus.READ }
+    val yearSet = linkedSetOf(currentYear)
+    readBooksAll.forEach { book -> bookCompletionYear(book)?.let { yearSet.add(it) } }
+    sessions.forEach { s -> extractYear(s.sessionDate)?.let { yearSet.add(it) } }
+    val availableYears = yearSet.sortedDescending()
+
+    val filteredReadBooks = if (selectedYear == null) {
+        readBooksAll
+    } else {
+        readBooksAll.filter { book -> bookCompletionYear(book) == selectedYear }
+    }
+
+    val filteredSessions = if (selectedYear == null) {
+        sessions
+    } else {
+        sessions.filter { s -> extractYear(s.sessionDate) == selectedYear }
+    }
+
+    val pagesFromFinished = filteredReadBooks.sumOf { (it.pageCount ?: 0L).toInt() }
+    val pagesFromSessions = filteredSessions.sumOf { it.pagesRead.toInt() }
+    val totalPagesRead = maxOf(pagesFromFinished, pagesFromSessions)
+    val totalMinutesRead = (filteredSessions.sumOf { it.durationSeconds } / 60L).toInt()
+
+    val scopedStats = computeReadingStats(filteredSessions, filteredReadBooks)
+    val ratedBooks = filteredReadBooks.filter { it.rating > 0L }
+    val avgRating = if (ratedBooks.isNotEmpty()) {
+        ratedBooks.map { it.rating.toDouble() }.average()
+    } else 0.0
+
+    val authorCounts = filteredReadBooks
+        .map { it.author.substringBefore(",").trim() }
+        .filter { it.isNotBlank() && !it.equals("Bilinmeyen Yazar", ignoreCase = true) }
+        .groupingBy { it }
+        .eachCount()
+    val topAuthorEntry = authorCounts.maxByOrNull { it.value }
+
+    val genreCounts = mutableMapOf<String, Int>()
+    filteredReadBooks.forEach { b ->
+        b.subjects.take(3).forEach { raw ->
+            val clean = raw.trim()
+            if (clean.length in 2..28) {
+                genreCounts[clean] = (genreCounts[clean] ?: 0) + 1
+            }
+        }
+    }
+    val topGenre = genreCounts.maxByOrNull { it.value }?.key
+
+    val topBook = filteredReadBooks
+        .sortedWith(
+            compareByDescending<UserBook> { it.favorite }
+                .thenByDescending { it.rating }
+                .thenByDescending { !it.coverUrl.isNullOrBlank() }
+                .thenByDescending { it.pageCount ?: 0L }
+        )
+        .firstOrNull()
+
+    val longestBook = filteredReadBooks
+        .filter { (it.pageCount ?: 0L) > 0L }
+        .maxByOrNull { it.pageCount ?: 0L }
+
+    val monthlyCounts = MutableList(12) { 0 }
+    if (selectedYear != null) {
+        filteredReadBooks.forEach { book ->
+            val monthIndex = book.finishedDate
+                ?.takeIf { it.length >= 7 }
+                ?.substring(5, 7)
+                ?.toIntOrNull()
+                ?.minus(1)
+                ?.takeIf { it in 0..11 }
+                ?: book.updatedAt?.toDate()?.let { d ->
+                    java.util.Calendar.getInstance().apply { time = d }.get(java.util.Calendar.MONTH)
+                }
+            if (monthIndex != null && monthIndex in 0..11) {
+                monthlyCounts[monthIndex] = monthlyCounts[monthIndex] + 1
+            }
+        }
+    }
+
+    return AnnualReadingSummary(
+        selectedYear = selectedYear,
+        availableYears = availableYears,
+        booksReadCount = filteredReadBooks.size,
+        totalPagesRead = totalPagesRead,
+        totalMinutesRead = totalMinutesRead,
+        longestStreakDays = scopedStats.longestStreak,
+        averageRating = avgRating,
+        topAuthor = topAuthorEntry?.key,
+        topAuthorBookCount = topAuthorEntry?.value ?: 0,
+        topGenre = topGenre,
+        topBook = topBook,
+        longestBook = longestBook,
+        monthlyBookCounts = monthlyCounts,
     )
 }
 

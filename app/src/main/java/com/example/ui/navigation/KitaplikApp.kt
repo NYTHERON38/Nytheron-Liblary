@@ -11,16 +11,21 @@ import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -60,10 +65,20 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.CatalogBook
 import com.example.data.model.ReadingList
 import com.example.data.model.ReadingStatus
+import com.example.data.model.StreakMilestone
 import com.example.data.model.UiState
 import com.example.data.model.computeReadingStats
+import com.example.data.model.isAdminEmail
 import com.example.data.model.sanitizeBookId
+import com.example.data.preferences.ReminderSettings
+import com.example.data.preferences.ThemePreferences
+import com.example.notifications.ReadingReminderScheduler
+import com.example.notifications.StreakWidgetSnapshot
+import com.example.widget.NytheronStreakWidgetProvider
+import com.example.ui.components.DailyCheckInDialog
 import com.example.ui.components.ManualBookDialog
+import com.example.ui.components.StreakMilestoneCelebrationDialog
+import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.AuthorDetailScreen
 import com.example.ui.screens.BarcodeScannerScreen
@@ -73,12 +88,18 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ListsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.QuotesScreen
+import com.example.ui.screens.ReadingAnalyticsScreen
 import com.example.ui.screens.ReadingListDetailScreen
 import com.example.ui.screens.ReadingTimerScreen
+import com.example.ui.screens.ReadingYearSummaryScreen
+import com.example.ui.screens.SocialClubScreen
 import com.example.ui.screens.VocabularyScreen
 import com.example.ui.screens.WishlistScreen
+import com.example.ui.utils.LibraryCsvUtil
 import com.example.ui.utils.NetworkMonitor
+import com.example.ui.utils.StreakShareCardUtil
 import kotlinx.coroutines.launch
+import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.ExploreViewModel
 import com.example.ui.viewmodel.LibraryViewModel
 import com.google.firebase.Firebase
@@ -95,6 +116,7 @@ private enum class KitaplikTab(
 ) {
     EXPLORE("Keşfet", Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_explore"),
     LIBRARY("Kitaplığım", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories, "nav_library"),
+    CLUB("Kulüp", Icons.Rounded.Groups, Icons.Outlined.Groups, "nav_club"),
     LISTS("Listeler", Icons.AutoMirrored.Rounded.FormatListBulleted, Icons.AutoMirrored.Outlined.FormatListBulleted, "nav_lists"),
     PROFILE("Profil", Icons.Rounded.Person, Icons.Outlined.Person, "nav_profile"),
 }
@@ -222,25 +244,39 @@ private fun PublicCatalogHost(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (!useNavigationRail && !isOverlayOpen) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                        KitaplikTab.entries.forEach { tab ->
-                            val selected = tab == KitaplikTab.EXPLORE
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (tab != KitaplikTab.EXPLORE) {
-                                        onRequestSignIn(signInNotice)
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.labelTr,
-                                    )
-                                },
-                                label = { Text(tab.labelTr) },
-                                modifier = Modifier.testTag(tab.testTag),
+                    Column {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            tonalElevation = 0.dp,
+                        ) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            KitaplikTab.entries.forEach { tab ->
+                                val selected = tab == KitaplikTab.EXPLORE
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (tab != KitaplikTab.EXPLORE) {
+                                            onRequestSignIn(signInNotice)
+                                        }
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.labelTr,
+                                        )
+                                    },
+                                    label = { Text(tab.labelTr) },
+                                    colors = navColors,
+                                    modifier = Modifier.testTag(tab.testTag),
+                                )
+                            }
                         }
                     }
                 }
@@ -254,6 +290,13 @@ private fun PublicCatalogHost(
             ) {
                 if (useNavigationRail && !isOverlayOpen) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         KitaplikTab.entries.forEach { tab ->
                             val selected = tab == KitaplikTab.EXPLORE
                             NavigationRailItem(
@@ -270,6 +313,7 @@ private fun PublicCatalogHost(
                                     )
                                 },
                                 label = { Text(tab.labelTr) },
+                                colors = railColors,
                                 modifier = Modifier.testTag(tab.testTag),
                             )
                         }
@@ -359,6 +403,9 @@ private fun PublicCatalogHost(
                                 onLoadMore = exploreViewModel::loadMore,
                                 onBookClick = { selectedBook = it },
                                 onQuickBookmark = { onRequestSignIn(signInNotice) },
+                                onToggleLanguageScope = exploreViewModel::toggleLanguageScope,
+                                onSwitchToGlobalSearch = exploreViewModel::switchToGlobalSearch,
+                                onOpenManualAdd = { onRequestSignIn(signInNotice) },
                             )
                         }
                     }
@@ -397,7 +444,12 @@ private fun AuthenticatedKitaplikHost(
     val exploreViewModel: ExploreViewModel = viewModel(
         key = "explore_${user.uid}",
         factory = viewModelFactory {
-            initializer { ExploreViewModel() }
+            initializer {
+                val repo = LibraryRepository(firestoreDb)
+                ExploreViewModel(
+                    communityCatalogSearcher = { query -> repo.searchCommunityCatalog(query) },
+                )
+            }
         },
     )
 
@@ -413,6 +465,7 @@ private fun AuthenticatedKitaplikHost(
                     currentUserId = user.uid,
                     userDisplayName = user.displayName.orEmpty(),
                     userPhotoUrl = user.photoUrl?.toString(),
+                    userEmail = user.email,
                 )
             }
         },
@@ -431,6 +484,13 @@ private fun AuthenticatedKitaplikHost(
     val vocabularyState by libraryViewModel.vocabularyState.collectAsStateWithLifecycle()
     val wishlistState by libraryViewModel.wishlistState.collectAsStateWithLifecycle()
     val activeBookReviewsState by libraryViewModel.activeBookReviewsState.collectAsStateWithLifecycle()
+    val clubProfilesState by libraryViewModel.clubProfilesState.collectAsStateWithLifecycle()
+    val clubActivitiesState by libraryViewModel.clubActivitiesState.collectAsStateWithLifecycle()
+    val bookRecommendationsState by libraryViewModel.bookRecommendationsState.collectAsStateWithLifecycle()
+
+    val themePrefs = remember(context) { ThemePreferences(context) }
+    val reminderSettings by themePrefs.reminderSettings.collectAsStateWithLifecycle(initialValue = ReminderSettings())
+    val lastCelebratedMilestone by themePrefs.lastCelebratedMilestone.collectAsStateWithLifecycle(initialValue = 0)
 
     LaunchedEffect(libraryViewModel) {
         libraryViewModel.messages.collect { msg ->
@@ -448,11 +508,85 @@ private fun AuthenticatedKitaplikHost(
     val wishlistCount = (wishlistState as? UiState.Success)?.data?.count { !it.purchased } ?: 0
     val sessionsList = (sessionsState as? UiState.Success)?.data.orEmpty()
     val allPageNotes = (readingNotesState as? UiState.Success)?.data.orEmpty()
-    val readingStats = remember(sessionsList, userBooksList) {
-        computeReadingStats(sessionsList, userBooksList)
-    }
+    val clubProfiles = (clubProfilesState as? UiState.Success)?.data.orEmpty()
     val dailyPageGoal = ((profileState as? UiState.Success)?.data?.dailyPageGoal ?: 25L).toInt().coerceIn(1, 1000)
+    val dailyMinuteGoal = ((profileState as? UiState.Success)?.data?.dailyMinuteGoal ?: 20L).toInt().coerceIn(1, 600)
+    val readingStats = remember(sessionsList, userBooksList, dailyPageGoal, dailyMinuteGoal) {
+        computeReadingStats(sessionsList, userBooksList, dailyPageGoal, dailyMinuteGoal)
+    }
+    val readerDisplayName = (profileState as? UiState.Success)?.data?.displayName
+        ?.takeIf { it.isNotBlank() }
+        ?: user.displayName?.takeIf { it.isNotBlank() }
+        ?: "Okur"
 
+    var celebrationMilestone by remember { mutableStateOf<Pair<StreakMilestone, Boolean>?>(null) }
+
+    // Sync public zero-PII Reading Club profile whenever streak, pages, goals, or name update
+    LaunchedEffect(
+        readerDisplayName,
+        readingStats.currentStreak,
+        readingStats.longestStreak,
+        readingStats.monthlyPages,
+        readingStats.monthlyBooks,
+        readingStats.yearlyBooks,
+        readingStats.totalSessionPages,
+        dailyPageGoal,
+        dailyMinuteGoal,
+        booksState is UiState.Success,
+        sessionsState is UiState.Success,
+    ) {
+        if (booksState is UiState.Success && sessionsState is UiState.Success) {
+            libraryViewModel.syncClubProfile(
+                stats = readingStats,
+                dailyPageGoal = dailyPageGoal,
+                dailyMinuteGoal = dailyMinuteGoal,
+            )
+        }
+    }
+
+    // Persist live streak snapshot & refresh Home Screen Widget whenever reading stats update
+    LaunchedEffect(
+        readingStats.currentStreak,
+        readingStats.longestStreak,
+        readingStats.todayPages,
+        readingStats.todayMinutes,
+        readingStats.todayGoalCompleted,
+        dailyPageGoal,
+        dailyMinuteGoal,
+    ) {
+        val badge = StreakMilestone.highestUnlocked(readingStats.currentStreak)?.badgeShortTr.orEmpty()
+        ReadingReminderScheduler.saveLiveStreakSnapshot(
+            context = context,
+            snapshot = StreakWidgetSnapshot(
+                currentStreak = readingStats.currentStreak,
+                longestStreak = readingStats.longestStreak,
+                todayPages = readingStats.todayPages,
+                dailyPageGoal = dailyPageGoal,
+                todayMinutes = readingStats.todayMinutes,
+                dailyMinuteGoal = dailyMinuteGoal,
+                todayGoalCompleted = readingStats.todayGoalCompleted,
+                milestoneBadge = badge,
+                isLegendary = readingStats.currentStreak >= 1000,
+                lastSyncedDateIso = ReadingReminderScheduler.todayIso(),
+            ),
+        )
+        NytheronStreakWidgetProvider.updateAllWidgets(context)
+    }
+
+    // Automatically celebrate newly reached milestone (10, 50, 100, 200..1000 days -> LEGENDARY)
+    LaunchedEffect(readingStats.currentStreak, lastCelebratedMilestone) {
+        val highestNumeric = StreakMilestone.numericMilestones.lastOrNull { readingStats.currentStreak >= it.days }
+        if (highestNumeric != null && highestNumeric.days > lastCelebratedMilestone) {
+            // At 1000 days, show DAYS_1000 first; closing it seamlessly launches LEGENDARY!
+            celebrationMilestone = highestNumeric to false
+            themePrefs.setLastCelebratedMilestone(highestNumeric.days)
+            libraryViewModel.postStreakMilestoneToClub(
+                if (highestNumeric == StreakMilestone.DAYS_1000) StreakMilestone.LEGENDARY else highestNumeric
+            )
+        }
+    }
+
+    val isAdmin = remember(user.email) { isAdminEmail(user.email) }
     var currentTab by remember { mutableStateOf(KitaplikTab.EXPLORE) }
     var selectedBook by remember { mutableStateOf<CatalogBook?>(null) }
     var selectedAuthor by remember { mutableStateOf<String?>(null) }
@@ -462,11 +596,17 @@ private fun AuthenticatedKitaplikHost(
     var showQuotes by remember { mutableStateOf(false) }
     var showVocabulary by remember { mutableStateOf(false) }
     var showWishlist by remember { mutableStateOf(false) }
+    var showAnnualSummary by remember { mutableStateOf(false) }
+    var showReadingAnalytics by remember { mutableStateOf(false) }
+    var showDailyCheckIn by remember { mutableStateOf(false) }
+    var showAdminPanel by remember { mutableStateOf(false) }
     var showManualBookDialog by remember { mutableStateOf(false) }
+    var manualBookInitialTitle by remember { mutableStateOf("") }
     var timerBook by remember { mutableStateOf<CatalogBook?>(null) }
     val selectedList: ReadingList? = selectedListId?.let { id -> readingLists.firstOrNull { it.id == id } }
     val isOverlayOpen = selectedBook != null || selectedAuthor != null || selectedList != null ||
-        showScanner || showQuotes || showVocabulary || showWishlist || timerBook != null
+        showScanner || showQuotes || showVocabulary || showWishlist || showAnnualSummary ||
+        showReadingAnalytics || (showAdminPanel && isAdmin) || timerBook != null
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -476,23 +616,35 @@ private fun AuthenticatedKitaplikHost(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (!useNavigationRail && !isOverlayOpen) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    ) {
-                        KitaplikTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.labelTr,
-                                    )
-                                },
-                                label = { Text(tab.labelTr) },
-                                modifier = Modifier.testTag(tab.testTag),
+                    Column {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            tonalElevation = 0.dp,
+                        ) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            KitaplikTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.labelTr,
+                                        )
+                                    },
+                                    label = { Text(tab.labelTr) },
+                                    colors = navColors,
+                                    modifier = Modifier.testTag(tab.testTag),
+                                )
+                            }
                         }
                     }
                 }
@@ -508,6 +660,13 @@ private fun AuthenticatedKitaplikHost(
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         KitaplikTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
@@ -520,6 +679,7 @@ private fun AuthenticatedKitaplikHost(
                                     )
                                 },
                                 label = { Text(tab.labelTr) },
+                                colors = railColors,
                                 modifier = Modifier.testTag(tab.testTag),
                             )
                         }
@@ -632,6 +792,39 @@ private fun AuthenticatedKitaplikHost(
                                 )
                             }
 
+                            showAnnualSummary -> {
+                                ReadingYearSummaryScreen(
+                                    books = userBooksList,
+                                    sessions = sessionsList,
+                                    readerName = readerDisplayName,
+                                    onBack = { showAnnualSummary = false },
+                                    onOpenBook = { book ->
+                                        showAnnualSummary = false
+                                        selectedBook = book
+                                    },
+                                    onNotify = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                )
+                            }
+
+                            showReadingAnalytics -> {
+                                ReadingAnalyticsScreen(
+                                    stats = readingStats,
+                                    books = userBooksList,
+                                    readerName = readerDisplayName,
+                                    dailyPageGoal = dailyPageGoal,
+                                    dailyMinuteGoal = dailyMinuteGoal,
+                                    onUpdateDailyGoals = libraryViewModel::updateDailyGoals,
+                                    onOpenDailyCheckIn = { showDailyCheckIn = true },
+                                    onPreviewMilestone = { milestone ->
+                                        val isPreview = readingStats.currentStreak < milestone.days
+                                        celebrationMilestone = milestone to isPreview
+                                    },
+                                    onBack = { showReadingAnalytics = false },
+                                )
+                            }
+
                             activeAuthor != null -> {
                                 AuthorDetailScreen(
                                     authorName = activeAuthor,
@@ -726,6 +919,43 @@ private fun AuthenticatedKitaplikHost(
                                             storeNote = storeNote,
                                         )
                                     },
+                                    clubMembers = clubProfiles,
+                                    onChangeCover = { newUrl ->
+                                        libraryViewModel.updateBookCover(activeSelectedBook, newUrl)
+                                        selectedBook = activeSelectedBook.copy(coverUrl = newUrl, thumbnailUrl = newUrl)
+                                    },
+                                    onRecommendBook = { toUid, toName, message ->
+                                        libraryViewModel.sendBookRecommendation(
+                                            toUserId = toUid,
+                                            toUserName = toName,
+                                            book = activeSelectedBook,
+                                            message = message,
+                                        )
+                                    },
+                                )
+                            }
+
+                            showAdminPanel && isAdmin -> {
+                                val adminViewModel: AdminViewModel = viewModel(
+                                    key = "admin_${user.uid}",
+                                    factory = viewModelFactory {
+                                        initializer {
+                                            AdminViewModel(LibraryRepository(firestoreDb))
+                                        }
+                                    },
+                                )
+                                val adminState by adminViewModel.uiState.collectAsStateWithLifecycle()
+                                AdminPanelScreen(
+                                    uiState = adminState,
+                                    onBack = { showAdminPanel = false },
+                                    onRefreshUsers = adminViewModel::loadUsers,
+                                    onSearchQueryChange = adminViewModel::onSearchQueryChange,
+                                    onSelectUser = adminViewModel::selectUser,
+                                    onClearSelectedUser = adminViewModel::clearSelectedUser,
+                                    onRefreshSelectedUser = adminViewModel::refreshSelectedUser,
+                                    onOpenBook = { book ->
+                                        selectedBook = book
+                                    },
                                 )
                             }
 
@@ -768,6 +998,12 @@ private fun AuthenticatedKitaplikHost(
                                             selectedBook = book
                                         }
                                     },
+                                    onToggleLanguageScope = exploreViewModel::toggleLanguageScope,
+                                    onSwitchToGlobalSearch = exploreViewModel::switchToGlobalSearch,
+                                    onOpenManualAdd = { prefill ->
+                                        manualBookInitialTitle = prefill
+                                        showManualBookDialog = true
+                                    },
                                 )
 
                                 KitaplikTab.LIBRARY -> LibraryScreen(
@@ -780,9 +1016,35 @@ private fun AuthenticatedKitaplikHost(
                                     onOpenQuotes = { showQuotes = true },
                                     onOpenVocabulary = { showVocabulary = true },
                                     onOpenWishlist = { showWishlist = true },
-                                    onOpenManualAdd = { showManualBookDialog = true },
+                                    onOpenManualAdd = {
+                                        manualBookInitialTitle = ""
+                                        showManualBookDialog = true
+                                    },
                                     onStartTimer = { book -> timerBook = book },
                                     onGoExplore = { currentTab = KitaplikTab.EXPLORE },
+                                    readingStats = readingStats,
+                                    dailyPageGoal = dailyPageGoal,
+                                    dailyMinuteGoal = dailyMinuteGoal,
+                                    onOpenDailyCheckIn = { showDailyCheckIn = true },
+                                    onOpenAnalytics = { showReadingAnalytics = true },
+                                )
+
+                                KitaplikTab.CLUB -> SocialClubScreen(
+                                    currentUserId = user.uid,
+                                    profilesState = clubProfilesState,
+                                    activitiesState = clubActivitiesState,
+                                    recommendationsState = bookRecommendationsState,
+                                    onOpenBook = { selectedBook = it },
+                                    onAddRecommendedToShelf = { book ->
+                                        libraryViewModel.setBookStatus(book, ReadingStatus.WANT_TO_READ)
+                                    },
+                                    onDeleteRecommendation = libraryViewModel::deleteBookRecommendation,
+                                    onOpenDailyCheckIn = { showDailyCheckIn = true },
+                                    onOpenStreakAnalytics = { showReadingAnalytics = true },
+                                    onPreviewMilestone = { milestone ->
+                                        val isPreview = readingStats.currentStreak < milestone.days
+                                        celebrationMilestone = milestone to isPreview
+                                    },
                                 )
 
                                 KitaplikTab.LISTS -> ListsScreen(
@@ -807,6 +1069,66 @@ private fun AuthenticatedKitaplikHost(
                                     onOpenQuotes = { showQuotes = true },
                                     onOpenVocabulary = { showVocabulary = true },
                                     onOpenWishlist = { showWishlist = true },
+                                    onOpenAnnualSummary = { showAnnualSummary = true },
+                                    onOpenAnalytics = { showReadingAnalytics = true },
+                                    onOpenDailyCheckIn = { showDailyCheckIn = true },
+                                    reminderSettings = reminderSettings,
+                                    onUpdateReminder = { enabled, hour, minute ->
+                                        scope.launch {
+                                            themePrefs.setReminderSettings(
+                                                enabled = enabled,
+                                                hour = hour,
+                                                minute = minute,
+                                                streakAtRiskEnabled = reminderSettings.streakAtRiskEnabled,
+                                            )
+                                            if (enabled) {
+                                                ReadingReminderScheduler.scheduleDailyReminder(
+                                                    context = context,
+                                                    hour = hour,
+                                                    minute = minute,
+                                                    streakAtRiskEnabled = reminderSettings.streakAtRiskEnabled,
+                                                )
+                                            } else {
+                                                ReadingReminderScheduler.cancelDailyReminder(context)
+                                            }
+                                        }
+                                    },
+                                    onUpdateStreakAtRisk = { atRiskEnabled ->
+                                        scope.launch {
+                                            themePrefs.setReminderSettings(
+                                                enabled = reminderSettings.enabled,
+                                                hour = reminderSettings.hour,
+                                                minute = reminderSettings.minute,
+                                                streakAtRiskEnabled = atRiskEnabled,
+                                            )
+                                            if (atRiskEnabled) {
+                                                ReadingReminderScheduler.scheduleStreakAtRiskWarning(context)
+                                            } else {
+                                                ReadingReminderScheduler.cancelStreakAtRiskWarning(context)
+                                            }
+                                        }
+                                    },
+                                    onExportLibraryCsv = {
+                                        if (userBooksList.isEmpty()) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Dışa aktarılacak kitap henüz yok.")
+                                            }
+                                        } else {
+                                            runCatching {
+                                                LibraryCsvUtil.shareLibraryCsv(context, userBooksList)
+                                            }.onFailure {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Kitaplık dışa aktarılamadı.")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onImportLibraryCsv = libraryViewModel::importBooksFromCsv,
+                                    onNotify = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                    isAdmin = isAdmin,
+                                    onOpenAdminPanel = { if (isAdmin) showAdminPanel = true },
                                     fallbackName = user.displayName.orEmpty(),
                                     fallbackEmail = user.email.orEmpty(),
                                     fallbackPhotoUrl = user.photoUrl?.toString(),
@@ -832,7 +1154,11 @@ private fun AuthenticatedKitaplikHost(
 
     if (showManualBookDialog) {
         ManualBookDialog(
-            onDismiss = { showManualBookDialog = false },
+            initialTitle = manualBookInitialTitle,
+            onDismiss = {
+                showManualBookDialog = false
+                manualBookInitialTitle = ""
+            },
             onConfirm = { title, author, pages, year, isbn, series, order, cover, status ->
                 libraryViewModel.addManualBook(
                     title = title,
@@ -846,7 +1172,78 @@ private fun AuthenticatedKitaplikHost(
                     status = status,
                 )
                 showManualBookDialog = false
+                manualBookInitialTitle = ""
             },
+            onConfirmDetailed = { title, author, pages, year, isbn, series, order, cover, status, desc, host, shareCommunity ->
+                libraryViewModel.addManualBook(
+                    title = title,
+                    author = author,
+                    pageCount = pages,
+                    publishYear = year,
+                    isbn = isbn,
+                    seriesName = series,
+                    seriesOrder = order,
+                    coverUrl = cover,
+                    status = status,
+                    description = desc,
+                    sourceHost = host,
+                    shareToCommunityCatalog = shareCommunity,
+                )
+                showManualBookDialog = false
+                manualBookInitialTitle = ""
+            },
+        )
+    }
+
+    if (showDailyCheckIn) {
+        DailyCheckInDialog(
+            books = userBooksList,
+            todayPages = readingStats.todayPages,
+            todayMinutes = readingStats.todayMinutes,
+            dailyPageGoal = dailyPageGoal,
+            dailyMinuteGoal = dailyMinuteGoal,
+            currentStreak = readingStats.currentStreak,
+            onDismiss = { showDailyCheckIn = false },
+            onConfirm = { bookId, bookTitle, pages, minutes ->
+                libraryViewModel.logDailyCheckIn(
+                    bookId = bookId,
+                    bookTitle = bookTitle,
+                    pagesRead = pages,
+                    minutesRead = minutes,
+                )
+                showDailyCheckIn = false
+            },
+        )
+    }
+
+    val activeCelebration = celebrationMilestone
+    if (activeCelebration != null) {
+        val (milestone, isPreview) = activeCelebration
+        val readCount = userBooksList.count { it.readingStatus == ReadingStatus.READ }
+        StreakMilestoneCelebrationDialog(
+            milestone = milestone,
+            isPreviewMode = isPreview,
+            onShareStory = {
+                runCatching {
+                    StreakShareCardUtil.shareStreakStoryImage(
+                        context = context,
+                        streakDays = if (isPreview) milestone.days else maxOf(readingStats.currentStreak, milestone.days),
+                        milestone = milestone,
+                        readerName = readerDisplayName,
+                        totalPagesRead = readingStats.totalSessionPages,
+                        booksReadCount = readCount,
+                        dailyPageGoal = dailyPageGoal,
+                    )
+                }.onFailure {
+                    scope.launch { snackbarHostState.showSnackbar("Seri kartı paylaşılamadı.") }
+                }
+            },
+            onProceedToLegendary = if (milestone == StreakMilestone.DAYS_1000) {
+                { celebrationMilestone = StreakMilestone.LEGENDARY to isPreview }
+            } else {
+                null
+            },
+            onDismiss = { celebrationMilestone = null },
         )
     }
 }

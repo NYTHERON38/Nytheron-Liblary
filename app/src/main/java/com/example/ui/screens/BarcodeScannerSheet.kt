@@ -148,7 +148,7 @@ fun BarcodeScannerScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .background(Color(0xFF0B1020), RoundedCornerShape(24.dp)),
+                .background(Color(0xFF141412), RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (hasCameraPermission) {

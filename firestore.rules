@@ -19,23 +19,12 @@ service cloud.firestore {
     // Verified bootstrapped admin (email_verified == true blocks email spoofing; zero DB lookups so safe in allow list)
     function isAdmin() {
       return isSignedIn() &&
-             'email_verified' in request.auth.token &&
              request.auth.token.email_verified == true &&
-             'email' in request.auth.token &&
              request.auth.token.email == 'omerfaruktopaloglu38@gmail.com';
     }
 
     function isOwnerOrAdmin(userId) {
       return isOwner(userId) || isAdmin();
-    }
-
-    // Server-side ban enforcement (single document exists() check; used only on writes/single-doc gets, never on list)
-    function isNotBanned() {
-      return isSignedIn() && !exists(/databases/$(database)/documents/bannedUsers/$(request.auth.uid));
-    }
-
-    function canParticipateInClub() {
-      return isAdmin() || isNotBanned();
     }
 
     function isValidId(id) {
@@ -131,7 +120,6 @@ service cloud.firestore {
              data.status in ['want_to_read', 'reading', 'read'] &&
              isOptionalIntRange(data, 'currentPage', 0, 20000) &&
              isOptionalIntRange(data, 'rating', 0, 5) &&
-             isOptionalIntRange(data, 'ratingHalfSteps', 0, 10) &&
              isOptionalIntRange(data, 'pacingRating', 0, 5) &&
              isOptionalIntRange(data, 'plotRating', 0, 5) &&
              isOptionalIntRange(data, 'styleRating', 0, 5) &&
@@ -616,7 +604,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(bookKey) &&
                          incoming().keys().hasAll(['userId', 'bookId', 'title', 'author', 'status', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'bookId', 'title', 'author', 'coverUrl', 'customLocalCoverPath', 'priceTry', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'ratingHalfSteps', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'moodTags', 'characterNotes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bookId', 'title', 'author', 'coverUrl', 'customLocalCoverPath', 'priceTry', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'moodTags', 'characterNotes', 'createdAt', 'updatedAt']) &&
                          isValidUserBook(incoming(), bookKey);
 
         allow update: if isOwner(userId) &&
@@ -625,7 +613,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().bookId == existing().bookId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'coverUrl', 'customLocalCoverPath', 'priceTry', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'ratingHalfSteps', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'moodTags', 'characterNotes', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'coverUrl', 'customLocalCoverPath', 'priceTry', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'moodTags', 'characterNotes', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(bookKey);
       }
@@ -780,14 +768,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(reviewId);
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'public');
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(reviewId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'authorName', 'rating', 'comment', 'spoiler', 'visibility', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'coverUrl', 'authorName', 'authorPhotoUrl', 'rating', 'comment', 'spoiler', 'visibility', 'createdAt', 'updatedAt']) &&
                        isValidBookReview(incoming());
 
-      allow update: if canParticipateInClub() &&
+      allow update: if isSignedIn() &&
                        isValidId(reviewId) &&
                        isValidBookReview(incoming()) &&
                        existing().userId == request.auth.uid &&
@@ -796,7 +784,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'spoiler', 'authorName', 'authorPhotoUrl', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(reviewId) && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(reviewId) && existing().userId == request.auth.uid;
     }
 
     // 10. Shared Community Book Catalog (no PII; reader-contributed books searchable by all signed-in users)
@@ -804,14 +792,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(bookId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(bookId) &&
                        incoming().addedByUserId == request.auth.uid &&
                        incoming().keys().hasAll(['bookId', 'title', 'author', 'addedByUserId', 'visibility', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['bookId', 'title', 'author', 'coverUrl', 'pageCount', 'publishYear', 'isbn', 'description', 'sourceHost', 'addedByUserId', 'visibility', 'createdAt', 'updatedAt']) &&
                        isValidCommunityBook(incoming());
 
-      allow update: if canParticipateInClub() &&
+      allow update: if isSignedIn() &&
                        isValidId(bookId) &&
                        (existing().addedByUserId == request.auth.uid || isAdmin()) &&
                        incoming().addedByUserId == existing().addedByUserId &&
@@ -848,7 +836,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(activityId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(activityId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'userName', 'activityType', 'visibility', 'createdAt']) &&
@@ -864,7 +852,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(recId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(recId) &&
                        incoming().fromUserId == request.auth.uid &&
                        incoming().keys().hasAll(['fromUserId', 'fromUserName', 'toUserId', 'toUserName', 'bookId', 'bookTitle', 'bookAuthor', 'message', 'visibility', 'createdAt']) &&
@@ -877,10 +865,10 @@ service cloud.firestore {
 
     // 14. Buddy Reads (2-person shared reading rooms with spoiler-protected notes)
     match /buddyReads/{buddyReadId} {
-      allow get: if isSignedIn() && isValidId(buddyReadId) && (request.auth.uid in existing().memberUids || isAdmin());
-      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAdmin());
+      allow get: if isSignedIn() && isValidId(buddyReadId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(buddyReadId) &&
                        incoming().creatorUid == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
@@ -888,7 +876,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['memberUids', 'creatorUid', 'partnerUid', 'creatorName', 'partnerName', 'bookId', 'bookTitle', 'bookAuthor', 'coverUrl', 'pageCount', 'creatorPage', 'partnerPage', 'status', 'createdAt', 'updatedAt']) &&
                        isValidBuddyRead(incoming());
 
-      allow update: if canParticipateInClub() &&
+      allow update: if isSignedIn() &&
                        isValidId(buddyReadId) &&
                        request.auth.uid in existing().memberUids &&
                        incoming().memberUids == existing().memberUids &&
@@ -904,13 +892,13 @@ service cloud.firestore {
       match /notes/{noteId} {
         allow get: if isSignedIn() &&
                       isValidId(noteId) &&
-                      (isAdmin() || (request.auth.uid in existing().memberUids &&
-                      request.auth.uid in get(/databases/$(database)/documents/buddyReads/$(buddyReadId)).data.memberUids));
+                      request.auth.uid in existing().memberUids &&
+                      request.auth.uid in get(/databases/$(database)/documents/buddyReads/$(buddyReadId)).data.memberUids;
         allow list: if isSignedIn() &&
-                       (isAdmin() || (request.auth.uid in existing().memberUids &&
-                       request.auth.uid in get(/databases/$(database)/documents/buddyReads/$(buddyReadId)).data.memberUids));
+                       request.auth.uid in existing().memberUids &&
+                       request.auth.uid in get(/databases/$(database)/documents/buddyReads/$(buddyReadId)).data.memberUids;
 
-        allow create: if canParticipateInClub() &&
+        allow create: if isSignedIn() &&
                          isValidId(noteId) &&
                          incoming().authorUid == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
@@ -929,7 +917,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(duelId) && request.auth.uid in existing().memberUids;
       allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(duelId) &&
                        incoming().challengerUid == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
@@ -938,7 +926,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['memberUids', 'challengerUid', 'challengerName', 'opponentUid', 'opponentName', 'startDateIso', 'endDateIso', 'challengerPages', 'opponentPages', 'status', 'winnerUid', 'createdAt', 'updatedAt']) &&
                        isValidReadingDuel(incoming());
 
-      allow update: if canParticipateInClub() &&
+      allow update: if isSignedIn() &&
                        isValidId(duelId) &&
                        request.auth.uid in existing().memberUids &&
                        incoming().memberUids == existing().memberUids &&
@@ -984,7 +972,7 @@ service cloud.firestore {
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
-      allow update: if canParticipateInClub() && isValidId(pollId) && (
+      allow update: if isSignedIn() && isValidId(pollId) && (
                        (isAdmin() && incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt)) ||
                        (existing().status == 'open' &&
                         incoming().diff(existing()).affectedKeys().hasOnly(['votes', 'updatedAt']) &&
@@ -1004,7 +992,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(marathonId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(marathonId) &&
                        incoming().creatorUid == request.auth.uid &&
                        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
@@ -1019,7 +1007,7 @@ service cloud.firestore {
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
-      allow update: if canParticipateInClub() && isValidId(marathonId) && (
+      allow update: if isSignedIn() && isValidId(marathonId) && (
                        ((existing().creatorUid == request.auth.uid || isAdmin()) &&
                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'targetPages', 'updatedAt']) &&
                         isValidTimestamp(incoming().updatedAt)) ||
@@ -1040,10 +1028,10 @@ service cloud.firestore {
 
     // 19. Blind Date Book Packs (Strictly 2 participants; only recipient unwraps)
     match /blindBookPacks/{packId} {
-      allow get: if isSignedIn() && isValidId(packId) && (request.auth.uid in existing().memberUids || isAdmin());
-      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAdmin());
+      allow get: if isSignedIn() && isValidId(packId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(packId) &&
                        incoming().memberUids is list && incoming().memberUids.size() == 2 &&
                        incoming().fromUserId == request.auth.uid &&
@@ -1058,7 +1046,7 @@ service cloud.firestore {
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
-      allow update: if canParticipateInClub() &&
+      allow update: if isSignedIn() &&
                        isValidId(packId) &&
                        existing().toUserId == request.auth.uid &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['opened', 'updatedAt']) &&
@@ -1073,7 +1061,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(quoteId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(quoteId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 100 &&
@@ -1086,7 +1074,7 @@ service cloud.firestore {
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
-      allow update: if canParticipateInClub() && isValidId(quoteId) && (
+      allow update: if isSignedIn() && isValidId(quoteId) && (
                        (incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'updatedAt']) &&
                         incoming().likedByUids is list && incoming().likedByUids.size() <= 500 &&
                         isValidTimestamp(incoming().updatedAt)) ||
@@ -1119,7 +1107,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(replyId);
         allow list: if isSignedIn();
 
-        allow create: if canParticipateInClub() &&
+        allow create: if isSignedIn() &&
                          isValidId(replyId) &&
                          incoming().userId == request.auth.uid &&
                          incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 100 &&
@@ -1136,7 +1124,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(pairId) && (request.auth.uid in existing().memberUids || isAdmin());
       allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAdmin());
 
-      allow create: if canParticipateInClub() &&
+      allow create: if isSignedIn() &&
                        isValidId(pairId) &&
                        incoming().requesterUid == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
@@ -1145,7 +1133,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['memberUids', 'requesterUid', 'requesterName', 'requesterCode', 'requesterPhotoUrl', 'recipientUid', 'recipientName', 'recipientCode', 'recipientPhotoUrl', 'status', 'createdAt', 'updatedAt']) &&
                        isValidFriendship(incoming());
 
-      allow update: if canParticipateInClub() &&
+      allow update: if isSignedIn() &&
                        isValidId(pairId) &&
                        existing().recipientUid == request.auth.uid &&
                        existing().status == 'pending' &&
@@ -1158,30 +1146,6 @@ service cloud.firestore {
                        isValidFriendship(incoming());
 
       allow delete: if isSignedIn() && isValidId(pairId) && (request.auth.uid in existing().memberUids || isAdmin());
-    }
-
-    // 23. Admin-Managed Banned Users Registry (user can read own ban status; only admin can list/ban/unban; admin cannot self-ban)
-    match /bannedUsers/{userId} {
-      allow get: if isOwnerOrAdmin(userId) && isValidId(userId);
-      allow list: if isAdmin();
-
-      allow create, update: if isAdmin() &&
-                               isValidId(userId) &&
-                               userId != request.auth.uid &&
-                               incoming().keys().hasAll(['userId', 'displayName', 'reason', 'bannedByUid', 'createdAt']) &&
-                               incoming().keys().hasOnly(['userId', 'displayName', 'email', 'reason', 'bannedByUid', 'createdAt']) &&
-                               incoming().userId == userId &&
-                               incoming().bannedByUid == request.auth.uid &&
-                               incoming().displayName is string &&
-                               incoming().displayName.size() >= 1 &&
-                               incoming().displayName.size() <= 100 &&
-                               isOptionalString(incoming(), 'email', 150) &&
-                               incoming().reason is string &&
-                               incoming().reason.size() >= 1 &&
-                               incoming().reason.size() <= 500 &&
-                               isValidTimestamp(incoming().createdAt);
-
-      allow delete: if isAdmin() && isValidId(userId);
     }
   }
 }

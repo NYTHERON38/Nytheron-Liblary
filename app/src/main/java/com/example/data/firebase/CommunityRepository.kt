@@ -318,20 +318,12 @@ class CommunityRepository(
         )
     }
 
-    fun observeBuddyReadNotes(
-        userId: String,
-        buddyReadId: String,
-        isAdmin: Boolean = false,
-    ): Flow<List<BuddyReadNote>> = flow {
+    fun observeBuddyReadNotes(userId: String, buddyReadId: String): Flow<List<BuddyReadNote>> = flow {
         val path = "buddyReads/$buddyReadId/notes"
-        val baseQuery = db.collection("buddyReads").document(buddyReadId).collection("notes")
-        val query = if (isAdmin) {
-            baseQuery.limit(100)
-        } else {
-            baseQuery.whereArrayContains("memberUids", userId).limit(100)
-        }
         emitAll(
-            query
+            db.collection("buddyReads").document(buddyReadId).collection("notes")
+                .whereArrayContains("memberUids", userId)
+                .limit(100)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -444,22 +436,6 @@ class CommunityRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteBuddyReadNote(buddyReadId: String, noteId: String): Result<Unit> {
-        var docPath = "buddyReads/$buddyReadId/notes/$noteId"
-        return try {
-            requireUserId()
-            val ref = db.collection("buddyReads").document(buddyReadId).collection("notes").document(noteId)
-            docPath = ref.path
-            ref.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }

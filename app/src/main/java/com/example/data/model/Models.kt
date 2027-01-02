@@ -54,7 +54,6 @@ data class CatalogBook(
     val description: String? = null,
     val isbn: String? = null,
     val sourceLabel: String? = null,
-    val publisher: String? = null,
 )
 
 const val ADMIN_EMAIL: String = "omerfaruktopaloglu38@gmail.com"
@@ -110,22 +109,6 @@ data class AdminUserDetailData(
 )
 
 /**
- * Firestore document: /bannedUsers/{userId}
- * Managed strictly by the verified admin to suspend disruptive accounts server-side and client-side.
- */
-@Keep
-@IgnoreExtraProperties
-data class BannedUser(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val displayName: String = "",
-    val email: String? = null,
-    val reason: String = "",
-    val bannedByUid: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-)
-
-/**
  * Firestore document: /users/{userId}/books/{bookKey}
  * Note: "id" is annotated with @DocumentId and NEVER stored inside document fields.
  */
@@ -145,7 +128,6 @@ data class UserBook(
     val status: String = ReadingStatus.WANT_TO_READ.key,
     val currentPage: Long = 0L,
     val rating: Long = 0L,
-    val ratingHalfSteps: Long = 0L,
     val pacingRating: Long = 0L,
     val plotRating: Long = 0L,
     val styleRating: Long = 0L,
@@ -166,24 +148,6 @@ data class UserBook(
 ) {
     val readingStatus: ReadingStatus
         get() = ReadingStatus.fromKey(status)
-
-    /** 0..10 where 9 = 4.5 stars, 10 = 5.0 stars; transparently falls back to legacy 1..5 rating. */
-    val effectiveHalfSteps: Int
-        get() = when {
-            ratingHalfSteps > 0L -> ratingHalfSteps.toInt().coerceIn(1, 10)
-            rating > 0L -> rating.toInt().coerceIn(1, 5) * 2
-            else -> 0
-        }
-
-    val effectiveRating: Double
-        get() = effectiveHalfSteps / 2.0
-
-    val formattedRating: String
-        get() = when {
-            effectiveHalfSteps <= 0 -> "—"
-            effectiveHalfSteps % 2 == 0 -> "${effectiveHalfSteps / 2}"
-            else -> String.format(java.util.Locale.forLanguageTag("tr-TR"), "%.1f", effectiveRating)
-        }
 
     val progressFraction: Float
         get() {
@@ -873,9 +837,9 @@ fun computeAnnualReadingSummary(
     val totalMinutesRead = (filteredSessions.sumOf { it.durationSeconds } / 60L).toInt()
 
     val scopedStats = computeReadingStats(filteredSessions, filteredReadBooks)
-    val ratedBooks = filteredReadBooks.filter { it.effectiveHalfSteps > 0 }
+    val ratedBooks = filteredReadBooks.filter { it.rating > 0L }
     val avgRating = if (ratedBooks.isNotEmpty()) {
-        ratedBooks.map { it.effectiveRating }.average()
+        ratedBooks.map { it.rating.toDouble() }.average()
     } else 0.0
 
     val authorCounts = filteredReadBooks
@@ -899,7 +863,7 @@ fun computeAnnualReadingSummary(
     val topBook = filteredReadBooks
         .sortedWith(
             compareByDescending<UserBook> { it.favorite }
-                .thenByDescending { it.effectiveHalfSteps }
+                .thenByDescending { it.rating }
                 .thenByDescending { !it.coverUrl.isNullOrBlank() }
                 .thenByDescending { it.pageCount ?: 0L }
         )

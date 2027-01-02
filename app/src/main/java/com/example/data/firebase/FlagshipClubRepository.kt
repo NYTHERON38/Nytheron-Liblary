@@ -381,37 +381,6 @@ class FlagshipClubRepository(
         ref.id
     }
 
-    suspend fun deleteClubPoll(pollId: String): Result<Unit> =
-        runFirestoreOp(OperationType.DELETE, "clubPolls/$pollId") {
-            requireUid()
-            db.collection("clubPolls").document(pollId).delete().await()
-        }
-
-    suspend fun deleteClubMarathon(marathonId: String): Result<Unit> =
-        runFirestoreOp(OperationType.DELETE, "clubMarathons/$marathonId") {
-            requireUid()
-            db.collection("clubMarathons").document(marathonId).delete().await()
-        }
-
-    suspend fun deleteBlindBookPack(packId: String): Result<Unit> =
-        runFirestoreOp(OperationType.DELETE, "blindBookPacks/$packId") {
-            requireUid()
-            db.collection("blindBookPacks").document(packId).delete().await()
-        }
-
-    suspend fun deleteClubDiscussion(discussionId: String): Result<Unit> =
-        runFirestoreOp(OperationType.DELETE, "clubDiscussions/$discussionId") {
-            requireUid()
-            db.collection("clubDiscussions").document(discussionId).delete().await()
-        }
-
-    suspend fun deleteDiscussionReply(discussionId: String, replyId: String): Result<Unit> =
-        runFirestoreOp(OperationType.DELETE, "clubDiscussions/$discussionId/replies/$replyId") {
-            requireUid()
-            db.collection("clubDiscussions").document(discussionId)
-                .collection("replies").document(replyId).delete().await()
-        }
-
     // --- 6. Extended Personal Updates (Quote Studio, Characters, Custom Cover, Price, Weekend Goals, Trophy, Quick Pages) ---
 
     suspend fun updateQuoteStudio(

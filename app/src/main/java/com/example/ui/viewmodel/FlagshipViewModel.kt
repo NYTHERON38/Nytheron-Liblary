@@ -227,46 +227,6 @@ class FlagshipViewModel(
         }
     }
 
-    fun deleteClubPoll(pollId: String) {
-        viewModelScope.launch {
-            repository.deleteClubPoll(pollId)
-                .onSuccess { _messages.tryEmit("Oylama kulüpten silindi.") }
-                .onFailure { _messages.tryEmit("Oylama silinemedi.") }
-        }
-    }
-
-    fun deleteClubMarathon(marathonId: String) {
-        viewModelScope.launch {
-            repository.deleteClubMarathon(marathonId)
-                .onSuccess { _messages.tryEmit("Okuma maratonu silindi.") }
-                .onFailure { _messages.tryEmit("Maraton silinemedi.") }
-        }
-    }
-
-    fun deleteBlindBookPack(packId: String) {
-        viewModelScope.launch {
-            repository.deleteBlindBookPack(packId)
-                .onSuccess { _messages.tryEmit("Kör kitap paketi silindi.") }
-                .onFailure { _messages.tryEmit("Paket silinemedi.") }
-        }
-    }
-
-    fun deleteClubDiscussion(discussionId: String) {
-        viewModelScope.launch {
-            repository.deleteClubDiscussion(discussionId)
-                .onSuccess { _messages.tryEmit("Tartışma sorusu silindi.") }
-                .onFailure { _messages.tryEmit("Tartışma silinemedi.") }
-        }
-    }
-
-    fun deleteDiscussionReply(discussionId: String, replyId: String) {
-        viewModelScope.launch {
-            repository.deleteDiscussionReply(discussionId, replyId)
-                .onSuccess { _messages.tryEmit("Tartışma yanıtı silindi.") }
-                .onFailure { _messages.tryEmit("Yanıt silinemedi.") }
-        }
-    }
-
     // --- Personal Studio, Book Characters, Missing Cover Recovery, Goals & Trophies ---
 
     fun updateQuoteStudio(

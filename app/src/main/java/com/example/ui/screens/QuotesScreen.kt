@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,22 +77,15 @@ import com.example.data.model.CuratedClassicQuote
 import com.example.data.model.QuoteAlignment
 import com.example.data.model.QuoteFontStyle
 import com.example.data.model.QuoteHighlightColor
-import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.QuoteThemeKey
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyShelfState
 import com.example.ui.components.ErrorRetryBanner
 import com.example.ui.components.QuoteStudioDialog
-import com.example.ui.components.VoiceDictationIconButton
-import com.example.ui.components.rememberVoiceDictationLauncher
 import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.utils.QuoteShareUtil
 import com.example.ui.utils.quotePaletteFor
-import com.example.util.BookJournalPdfExporter
 import java.io.File
 
 private enum class QuotesFilterTab(val labelTr: String) {
@@ -168,40 +160,6 @@ fun QuotesScreen(
                     text = "Özelleştirilebilir kartlar, fosforlu vurgu ve 156 klasik seçki",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(
-                onClick = {
-                    val savedQuotes = (quotesState as? UiState.Success)?.data.orEmpty()
-                    val exportList = if (selectedTab == QuotesFilterTab.FAVORITES) {
-                        savedQuotes.filter { it.isFavorite }
-                    } else {
-                        savedQuotes
-                    }
-                    if (exportList.isEmpty()) {
-                        onNotify("PDF oluşturmak için önce en az bir alıntı kaydetmelisin.")
-                    } else {
-                        BookJournalPdfExporter.exportQuotesAnthologyPdf(
-                            context = context,
-                            quotes = exportList,
-                            anthologyTitle = if (selectedTab == QuotesFilterTab.FAVORITES) "Favori Alıntılarım" else "Alıntı Defterim",
-                        ).onSuccess { pdfFile ->
-                            runCatching {
-                                BookJournalPdfExporter.sharePdfFile(context, pdfFile, "Nytheron Alıntı Defterim")
-                            }.onFailure {
-                                onNotify("PDF paylaşılırken bir sorun oluştu.")
-                            }
-                        }.onFailure {
-                            onNotify("PDF oluşturulamadı.")
-                        }
-                    }
-                },
-                modifier = Modifier.testTag("quotes_export_pdf_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PictureAsPdf,
-                    contentDescription = "Alıntıları PDF olarak dışa aktar",
-                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -787,17 +745,6 @@ fun AddQuoteDialog(
     var quoteText by remember { mutableStateOf("") }
     var pageText by remember { mutableStateOf(if (defaultPage > 0) defaultPage.toString() else "") }
     var selectedTheme by remember { mutableStateOf(QuoteThemeKey.NIGHT) }
-    var showOcrScanner by remember { mutableStateOf(false) }
-    var voiceFeedback by remember { mutableStateOf<String?>(null) }
-
-    val launchVoiceDictation = rememberVoiceDictationLauncher(
-        promptText = "Kitap alıntısını söyleyin…",
-        onResult = { spoken ->
-            voiceFeedback = null
-            quoteText = if (quoteText.isBlank()) spoken else "${quoteText.trimEnd()} $spoken".take(1500)
-        },
-        onUnavailable = { msg -> voiceFeedback = msg },
-    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -809,54 +756,11 @@ fun AddQuoteDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-
-                // Quick capture tools: OCR Book Page Scan + Voice Dictation
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledTonalButton(
-                        onClick = { showOcrScanner = true },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("add_quote_ocr_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DocumentScanner,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sayfadan Tara", maxLines = 1)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        VoiceDictationIconButton(
-                            onClick = launchVoiceDictation,
-                            contentDescription = "Alıntıyı sesle yazdır",
-                            modifier = Modifier.testTag("add_quote_voice_button"),
-                        )
-                    }
-                }
-
-                if (!voiceFeedback.isNullOrBlank()) {
-                    Text(
-                        text = voiceFeedback.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-
                 OutlinedTextField(
                     value = quoteText,
                     onValueChange = { if (it.length <= 1500) quoteText = it },
                     label = { Text("Alıntı cümlesi") },
-                    placeholder = { Text("Yazın, sayfadan tarayın veya sesle söyleyin...") },
+                    placeholder = { Text("Kitaptan sevdiğiniz bir cümle yazın...") },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier
@@ -917,20 +821,4 @@ fun AddQuoteDialog(
             TextButton(onClick = onDismiss) { Text("Vazgeç") }
         },
     )
-
-    if (showOcrScanner) {
-        Dialog(
-            onDismissRequest = { showOcrScanner = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            QuoteOcrScannerDialog(
-                onQuoteExtracted = { extracted ->
-                    quoteText = if (quoteText.isBlank()) extracted.take(1500)
-                    else "${quoteText.trimEnd()}\n$extracted".take(1500)
-                    showOcrScanner = false
-                },
-                onClose = { showOcrScanner = false },
-            )
-        }
-    }
 }

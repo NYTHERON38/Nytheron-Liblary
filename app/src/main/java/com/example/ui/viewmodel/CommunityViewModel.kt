@@ -307,14 +307,6 @@ class CommunityViewModel(
         }
     }
 
-    fun deleteBuddyReadNote(buddyReadId: String, noteId: String) {
-        viewModelScope.launch {
-            repository.deleteBuddyReadNote(buddyReadId, noteId)
-                .onSuccess { _messages.tryEmit("Bölüm mesajı silindi.") }
-                .onFailure { _messages.tryEmit("Mesaj silinemedi.") }
-        }
-    }
-
     // --- 7-Day Reading Duels ---
 
     fun startReadingDuel(

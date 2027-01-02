@@ -154,12 +154,6 @@ fun SocialClubScreen(
     onDeleteClubQuote: (String) -> Unit = {},
     onSaveClubQuoteToMine: (ClubSharedQuote) -> Unit = {},
     onPostDiscussionReply: (discussionId: String, text: String) -> Unit = { _, _ -> },
-    onDeleteActivity: (String) -> Unit = {},
-    onDeletePoll: (String) -> Unit = {},
-    onDeleteMarathon: (String) -> Unit = {},
-    onDeleteBlindPack: (String) -> Unit = {},
-    onDeleteDiscussion: (String) -> Unit = {},
-    onDeleteDiscussionReply: (discussionId: String, replyId: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var activeSubTab by remember { mutableStateOf(ClubSubTab.FEED) }
@@ -178,33 +172,20 @@ fun SocialClubScreen(
     val profiles = remember(allProfiles, friendUids) {
         allProfiles.filter { it.userId in friendUids }
     }
-    // Regular users only see mutual friends' posts; verified Admin can also view & moderate all club submissions.
-    val activities = remember(allActivities, friendUids, isAdmin) {
-        if (isAdmin) allActivities else allActivities.filter { it.userId in friendUids }
+    val activities = remember(allActivities, friendUids) {
+        allActivities.filter { it.userId in friendUids }
     }
-    val recommendations = remember(allRecommendations, friendUids, currentUserId, isAdmin) {
-        if (isAdmin) {
-            allRecommendations
-        } else {
-            allRecommendations.filter { rec ->
-                rec.fromUserId in friendUids &&
-                    (rec.toUserId == "all" || rec.toUserId == currentUserId || rec.fromUserId == currentUserId)
-            }
+    val recommendations = remember(allRecommendations, friendUids, currentUserId) {
+        allRecommendations.filter { rec ->
+            rec.fromUserId in friendUids &&
+                (rec.toUserId == "all" || rec.toUserId == currentUserId || rec.fromUserId == currentUserId)
         }
     }
-    val visibleMarathons = remember(marathons, friendUids, currentUserId, isAdmin) {
-        if (isAdmin) {
-            marathons
-        } else {
-            marathons.filter { it.creatorUid in friendUids || currentUserId in it.contributions.keys }
-        }
+    val visibleMarathons = remember(marathons, friendUids, currentUserId) {
+        marathons.filter { it.creatorUid in friendUids || currentUserId in it.contributions.keys }
     }
-    val visibleClubQuotes = remember(clubQuotes, friendUids, isAdmin) {
-        if (isAdmin) {
-            clubQuotes
-        } else {
-            clubQuotes.filter { it.userId in friendUids || it.isOfficialCurated }
-        }
+    val visibleClubQuotes = remember(clubQuotes, friendUids) {
+        clubQuotes.filter { it.userId in friendUids || it.isOfficialCurated }
     }
     val clubTotalMonthlyPages = remember(profiles) {
         profiles.sumOf { it.monthlyPages }
@@ -457,8 +438,6 @@ fun SocialClubScreen(
                                 ClubActivityCard(
                                     activity = activity,
                                     isCurrentUser = activity.userId == currentUserId,
-                                    canDelete = (activity.userId == currentUserId || isAdmin) && activity.id.isNotBlank(),
-                                    onDelete = { onDeleteActivity(activity.id) },
                                     onOpenBook = {
                                         if (!activity.bookId.isNullOrBlank() && !activity.bookTitle.isNullOrBlank()) {
                                             onOpenBook(
@@ -500,7 +479,6 @@ fun SocialClubScreen(
                             isAdmin = isAdmin,
                             onVote = { idx -> onVoteInPoll(poll.id, idx) },
                             onClosePoll = { onClosePoll(poll.id) },
-                            onDeletePoll = { onDeletePoll(poll.id) },
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp),
                         )
                     }
@@ -547,8 +525,6 @@ fun SocialClubScreen(
                         ClubMarathonCard(
                             marathon = marathon,
                             currentUserId = currentUserId,
-                            canDelete = isAdmin || marathon.creatorUid == currentUserId,
-                            onDelete = { onDeleteMarathon(marathon.id) },
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp),
                         )
                     }
@@ -573,8 +549,6 @@ fun SocialClubScreen(
                             onUnwrap = { onUnwrapBlindPack(pack.id) },
                             onOpenBook = onOpenBook,
                             onAddToShelf = onAddRecommendedToShelf,
-                            canDelete = isAdmin || pack.fromUserId == currentUserId || pack.toUserId == currentUserId,
-                            onDelete = { onDeleteBlindPack(pack.id) },
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp),
                         )
                     }
@@ -598,10 +572,6 @@ fun SocialClubScreen(
                             discussion = activeDiscussion,
                             replies = activeDiscussionReplies,
                             onPostReply = { text -> onPostDiscussionReply(activeDiscussion.id, text) },
-                            currentUserId = currentUserId,
-                            isAdmin = isAdmin,
-                            onDeleteDiscussion = { onDeleteDiscussion(activeDiscussion.id) },
-                            onDeleteReply = { replyId -> onDeleteDiscussionReply(activeDiscussion.id, replyId) },
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp),
                         )
                     }
@@ -622,7 +592,6 @@ fun SocialClubScreen(
                     ClubQuoteWallSection(
                         quotes = visibleClubQuotes,
                         currentUserId = currentUserId,
-                        isAdmin = isAdmin,
                         onToggleLike = onToggleLikeClubQuote,
                         onDelete = onDeleteClubQuote,
                         onSaveToMine = onSaveClubQuoteToMine,
@@ -813,7 +782,6 @@ fun SocialClubScreen(
                                 RecommendationCard(
                                     recommendation = rec,
                                     currentUserId = currentUserId,
-                                    isAdmin = isAdmin,
                                     onOpenBook = { onOpenBook(rec.toCatalogBook()) },
                                     onAddToShelf = { onAddRecommendedToShelf(rec.toCatalogBook()) },
                                     onDelete = { onDeleteRecommendation(rec.id) },
@@ -990,8 +958,6 @@ private fun FriendStreakPillCard(
 private fun ClubActivityCard(
     activity: ClubActivity,
     isCurrentUser: Boolean,
-    canDelete: Boolean = false,
-    onDelete: () -> Unit = {},
     onOpenBook: () -> Unit,
     onOpenMilestone: (StreakMilestone) -> Unit,
     modifier: Modifier = Modifier,
@@ -1029,18 +995,6 @@ private fun ClubActivityCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                if (canDelete) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("club_activity_delete_${activity.id}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Kulüp paylaşımını sil",
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
             }
 
@@ -1239,7 +1193,6 @@ private fun LeaderboardRowCard(
 private fun RecommendationCard(
     recommendation: BookRecommendation,
     currentUserId: String,
-    isAdmin: Boolean = false,
     onOpenBook: () -> Unit,
     onAddToShelf: () -> Unit,
     onDelete: () -> Unit,
@@ -1295,11 +1248,8 @@ private fun RecommendationCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (isMine || isAdmin) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("rec_delete_${recommendation.id}"),
-                    ) {
+                if (isMine) {
+                    IconButton(onClick = onDelete) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = "Öneriyi sil",

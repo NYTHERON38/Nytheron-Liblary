@@ -93,7 +93,6 @@ import com.example.data.preferences.QuoteWidgetVisualStyle
 import com.example.data.preferences.ReminderSettings
 import com.example.data.preferences.ThemePreferences
 import com.example.notifications.ReadingReminderScheduler
-import com.example.ui.components.BannedAccountScreen
 import com.example.notifications.StreakWidgetSnapshot
 import com.example.widget.NytheronCurrentBookWidgetProvider
 import com.example.widget.NytheronQuickLogWidgetProvider
@@ -451,8 +450,6 @@ private fun PublicCatalogHost(
                                 onToggleLanguageScope = exploreViewModel::toggleLanguageScope,
                                 onSwitchToGlobalSearch = exploreViewModel::switchToGlobalSearch,
                                 onOpenManualAdd = { onRequestSignIn(signInNotice) },
-                                onSelectPublisher = exploreViewModel::selectPublisher,
-                                onClearPublisher = exploreViewModel::clearPublisher,
                             )
                         }
                     }
@@ -548,22 +545,6 @@ private fun AuthenticatedKitaplikHost(
             }
         },
     )
-
-    val isAdmin = remember(user.email) { isAdminEmail(user.email) }
-    val myBanRecord by libraryViewModel.myBanState.collectAsStateWithLifecycle()
-    if (myBanRecord != null && !isAdmin) {
-        BannedAccountScreen(
-            ban = myBanRecord!!,
-            onSignOut = {
-                signOutUser(
-                    credentialManager = credentialManager,
-                    scope = scope,
-                    onSignOutComplete = onSignedOut,
-                )
-            },
-        )
-        return
-    }
 
     val isOnline by remember(context) { NetworkMonitor.observeOnlineState(context) }
         .collectAsStateWithLifecycle(initialValue = true)
@@ -892,6 +873,7 @@ private fun AuthenticatedKitaplikHost(
         }
     }
 
+    val isAdmin = remember(user.email) { isAdminEmail(user.email) }
     var currentTab by remember { mutableStateOf(KitaplikTab.EXPLORE) }
     var selectedBook by remember { mutableStateOf<CatalogBook?>(null) }
     var selectedAuthor by remember { mutableStateOf<String?>(null) }
@@ -1268,10 +1250,6 @@ private fun AuthenticatedKitaplikHost(
                                         communityViewModel.deleteBuddyRead(selectedBuddyRead.id)
                                         selectedBuddyReadId = null
                                     },
-                                    isAdmin = isAdmin,
-                                    onDeleteNote = { noteId ->
-                                        communityViewModel.deleteBuddyReadNote(selectedBuddyRead.id, noteId)
-                                    },
                                 )
                             }
 
@@ -1496,18 +1474,6 @@ private fun AuthenticatedKitaplikHost(
                                         blindPackTargetRecipient = null
                                         blindPackTargetBook = activeSelectedBook
                                     },
-                                    onSetHalfStarRating = { halfSteps ->
-                                        libraryViewModel.setBookHalfStarRating(activeSelectedBook, halfSteps)
-                                    },
-                                    bookQuotes = remember(quotesList, cleanBookId, activeSelectedBook.bookId) {
-                                        quotesList.filter { q ->
-                                            q.bookId == cleanBookId || q.bookId == activeSelectedBook.bookId
-                                        }
-                                    },
-                                    isAdmin = isAdmin,
-                                    onNotify = { msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    },
                                 )
                             }
 
@@ -1521,11 +1487,6 @@ private fun AuthenticatedKitaplikHost(
                                     },
                                 )
                                 val adminState by adminViewModel.uiState.collectAsStateWithLifecycle()
-                                LaunchedEffect(adminViewModel) {
-                                    adminViewModel.messages.collect { msg ->
-                                        snackbarHostState.showSnackbar(msg)
-                                    }
-                                }
                                 AdminPanelScreen(
                                     uiState = adminState,
                                     onBack = { showAdminPanel = false },
@@ -1566,8 +1527,6 @@ private fun AuthenticatedKitaplikHost(
                                             isOfficialCurated = true,
                                         )
                                     },
-                                    onBanUser = adminViewModel::banUser,
-                                    onUnbanUser = adminViewModel::unbanUser,
                                 )
                             }
 
@@ -1624,8 +1583,6 @@ private fun AuthenticatedKitaplikHost(
                                         manualBookInitialTitle = prefill
                                         showManualBookDialog = true
                                     },
-                                    onSelectPublisher = exploreViewModel::selectPublisher,
-                                    onClearPublisher = exploreViewModel::clearPublisher,
                                 )
 
                                 KitaplikTab.LIBRARY -> LibraryScreen(
@@ -1683,10 +1640,6 @@ private fun AuthenticatedKitaplikHost(
                                         )
                                     },
                                     onOpenGlobalSearch = { showGlobalSearch = true },
-                                    readingLists = readingLists,
-                                    onCreateReadingList = { name, desc, color ->
-                                        libraryViewModel.createList(name, desc, color)
-                                    },
                                 )
 
                                 KitaplikTab.CLUB -> SocialClubScreen(
@@ -1780,12 +1733,6 @@ private fun AuthenticatedKitaplikHost(
                                     onPostDiscussionReply = { discId, text ->
                                         flagshipViewModel.postDiscussionReply(discId, readerDisplayName, text)
                                     },
-                                    onDeleteActivity = libraryViewModel::deleteClubActivity,
-                                    onDeletePoll = flagshipViewModel::deleteClubPoll,
-                                    onDeleteMarathon = flagshipViewModel::deleteClubMarathon,
-                                    onDeleteBlindPack = flagshipViewModel::deleteBlindBookPack,
-                                    onDeleteDiscussion = flagshipViewModel::deleteClubDiscussion,
-                                    onDeleteDiscussionReply = flagshipViewModel::deleteDiscussionReply,
                                 )
 
                                 KitaplikTab.LISTS -> ListsScreen(

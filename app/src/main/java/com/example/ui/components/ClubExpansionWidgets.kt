@@ -88,7 +88,6 @@ fun ClubBookPollCard(
     isAdmin: Boolean = false,
     onVote: (optionIndex: Int) -> Unit,
     onClosePoll: () -> Unit = {},
-    onDeletePoll: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val myVote = poll.myVoteIndex(currentUserId)
@@ -143,33 +142,16 @@ fun ClubBookPollCard(
                         }
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = if (isOpen) "Açık" else "Kapandı",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isOpen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                    if (isAdmin && onDeletePoll != null) {
-                        IconButton(
-                            onClick = onDeletePoll,
-                            modifier = Modifier.testTag("club_poll_delete_${poll.id}"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Oylamayı sil",
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
+                    Text(
+                        text = if (isOpen) "Açık" else "Kapandı",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isOpen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
                 }
             }
 
@@ -279,8 +261,6 @@ fun ClubBookPollCard(
 fun ClubMarathonCard(
     marathon: ClubMarathon,
     currentUserId: String,
-    canDelete: Boolean = false,
-    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val totalPages = marathon.totalContributedPages()
@@ -340,33 +320,16 @@ fun ClubMarathonCard(
                         )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = "%$pct",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                    if (canDelete && onDelete != null) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("club_marathon_delete_${marathon.id}"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Maratonu sil",
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
+                    Text(
+                        text = "%$pct",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
                 }
             }
 
@@ -520,8 +483,6 @@ fun BlindBookPackCard(
     onUnwrap: () -> Unit,
     onOpenBook: (CatalogBook) -> Unit,
     onAddToShelf: (CatalogBook) -> Unit,
-    canDelete: Boolean = false,
-    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isReceiver = pack.toUserId == currentUserId
@@ -584,18 +545,6 @@ fun BlindBookPackCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                if (canDelete && onDelete != null) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("blind_pack_delete_${pack.id}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Paketi sil",
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
             }
 
@@ -816,7 +765,6 @@ fun SendBlindPackDialog(
 fun ClubQuoteWallSection(
     quotes: List<ClubSharedQuote>,
     currentUserId: String,
-    isAdmin: Boolean = false,
     onToggleLike: (ClubSharedQuote) -> Unit,
     onDelete: (String) -> Unit,
     onSaveToMine: (ClubSharedQuote) -> Unit,
@@ -918,7 +866,7 @@ fun ClubQuoteWallSection(
                                     )
                                 }
                             }
-                            if (isMine || isAdmin) {
+                            if (isMine) {
                                 IconButton(
                                     onClick = { onDelete(item.id) },
                                     modifier = Modifier.testTag("club_quote_delete_${item.id}"),
@@ -926,7 +874,7 @@ fun ClubQuoteWallSection(
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = "Kaldır",
-                                        tint = if (isAdmin && !isMine) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -1000,10 +948,6 @@ fun ClubWeeklyDiscussionCard(
     discussion: ClubDiscussion,
     replies: List<ClubDiscussionReply>,
     onPostReply: (String) -> Unit,
-    currentUserId: String = "",
-    isAdmin: Boolean = false,
-    onDeleteDiscussion: (() -> Unit)? = null,
-    onDeleteReply: ((replyId: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var replyText by remember(discussion.id) { mutableStateOf("") }
@@ -1042,18 +986,6 @@ fun ClubWeeklyDiscussionCard(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     )
                 }
-                if (isAdmin && onDeleteDiscussion != null) {
-                    IconButton(
-                        onClick = onDeleteDiscussion,
-                        modifier = Modifier.testTag("club_discussion_delete_${discussion.id}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Tartışmayı sil",
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
             }
 
             if (discussion.questionPrompt.isNotBlank()) {
@@ -1068,43 +1000,24 @@ fun ClubWeeklyDiscussionCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     replies.takeLast(8).forEach { reply ->
-                        val canDeleteReply = isAdmin || (currentUserId.isNotBlank() && reply.userId == currentUserId)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = reply.userName.ifBlank { "Okur" },
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = reply.text,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                if (canDeleteReply && onDeleteReply != null) {
-                                    IconButton(
-                                        onClick = { onDeleteReply(reply.id) },
-                                        modifier = Modifier.testTag("club_reply_delete_${reply.id}"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "Yanıtı sil",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = reply.userName.ifBlank { "Okur" },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = reply.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
                             }
                         }
                     }

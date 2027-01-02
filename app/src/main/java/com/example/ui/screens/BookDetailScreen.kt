@@ -101,15 +101,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.ui.graphics.graphicsLayer
-import com.example.data.model.BookQuote
 import com.example.data.model.BookReview
 import com.example.data.model.CatalogBook
 import com.example.data.model.ListColorKey
@@ -118,18 +109,13 @@ import com.example.data.model.ReadingStatus
 import com.example.data.model.UiState
 import com.example.data.model.UserBook
 import com.example.data.remote.WorkMetadata
-import com.example.ui.components.AnimatedEditorialProgressBar
 import com.example.ui.components.BookCoverImage
-import com.example.ui.components.HalfStarRatingBar
 import com.example.ui.components.InteractiveStarPicker
 import com.example.ui.components.StarRatingRow
 import com.example.ui.components.StatusSegmentedBar
-import com.example.ui.components.VoiceDictationIconButton
 import com.example.ui.components.listAccentColor
-import com.example.ui.components.rememberVoiceDictationLauncher
 import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.StarGold
-import com.example.util.BookJournalPdfExporter
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -181,10 +167,6 @@ fun BookDetailScreen(
     onUpdateBookPrice: ((Int) -> Unit)? = null,
     onSaveBookCharacters: ((List<BookCharacterEntry>) -> Unit)? = null,
     onOpenSendBlindPack: (() -> Unit)? = null,
-    onSetHalfStarRating: (Int) -> Unit = { onSetRating((it + 1) / 2) },
-    bookQuotes: List<BookQuote> = emptyList(),
-    isAdmin: Boolean = false,
-    onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -248,14 +230,6 @@ fun BookDetailScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
                         }
                         Row {
-                            val favScale by animateFloatAsState(
-                                targetValue = if (userBook?.favorite == true) 1.15f else 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
-                                label = "detail_fav_scale",
-                            )
                             IconButton(
                                 onClick = onToggleFavorite,
                                 modifier = Modifier.testTag("detail_favorite_button"),
@@ -264,10 +238,6 @@ fun BookDetailScreen(
                                     imageVector = if (userBook?.favorite == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = "Favorilere ekle",
                                     tint = if (userBook?.favorite == true) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.graphicsLayer {
-                                        scaleX = favScale
-                                        scaleY = favScale
-                                    },
                                 )
                             }
                             IconButton(
@@ -275,9 +245,9 @@ fun BookDetailScreen(
                                     val shareBody = buildString {
                                         append("${book.title} — ${book.author}")
                                         if (book.publishYear != null) append(" (${book.publishYear})")
-                                        if ((userBook?.effectiveHalfSteps ?: 0) > 0) append("\nPuanım: ${userBook?.formattedRating}/5")
+                                        if ((userBook?.rating ?: 0L) > 0L) append("\nPuanım: ${userBook?.rating}/5")
                                         if (myReview != null) append("\n“${myReview.comment.take(240)}”")
-                                        append("\n\nNytheron Kitaplık")
+                                        append("\n\nNytheron Library")
                                     }
                                     QuoteShareUtil.shareText(context, book.title, shareBody)
                                 },
@@ -406,18 +376,6 @@ fun BookDetailScreen(
                                 }
                             }
                         }
-                        if (!book.publisher.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            MetaPill {
-                                Text(
-                                    text = book.publisher,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -473,9 +431,12 @@ fun BookDetailScreen(
                             }
                             if (total > 0) {
                                 Spacer(modifier = Modifier.height(8.dp))
-                                AnimatedEditorialProgressBar(
-                                    progress = userBook.progressFraction,
-                                    height = 8.dp,
+                                LinearProgressIndicator(
+                                    progress = { userBook.progressFraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(99.dp)),
                                     color = MaterialTheme.colorScheme.primary,
                                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 )
@@ -490,67 +451,25 @@ fun BookDetailScreen(
                     }
                 }
 
-                // Personal half-star rating card (0.5 .. 5.0)
+                // Personal star rating card
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = if ((userBook?.effectiveHalfSteps ?: 0) > 0) {
-                                "Puanınız: ${userBook?.formattedRating} / 5"
-                            } else {
-                                "Bu kitaba puan verin (yarım yıldız destekli)"
-                            },
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            text = if ((userBook?.rating ?: 0L) > 0L) "Puanınız: ${userBook?.rating}/5" else "Bu kitaba puan verin",
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        HalfStarRatingBar(
-                            halfSteps = userBook?.effectiveHalfSteps ?: 0,
-                            onSelectHalfSteps = onSetHalfStarRating,
+                        InteractiveStarPicker(
+                            rating = userBook?.rating?.toInt() ?: 0,
+                            onRatingSelected = onSetRating,
                         )
-                    }
-                }
-
-                // Quick Custom Collection Shelves assignment chips
-                if (readingLists.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Özel Koleksiyon Raflarım",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        LazyRow(
-                            modifier = Modifier.testTag("detail_custom_shelves_strip"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(readingLists, key = { "detail_shelf_${it.id}" }) { list ->
-                                val inList = book.bookId in list.bookIds || (userBook?.bookId?.let { it in list.bookIds } == true)
-                                val accent = listAccentColor(list.color)
-                                FilterChip(
-                                    selected = inList,
-                                    onClick = { onToggleBookInList(list) },
-                                    label = { Text(list.name) },
-                                    leadingIcon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(if (inList) MaterialTheme.colorScheme.onPrimary else accent),
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
-                                    modifier = Modifier.testTag("detail_shelf_chip_${list.id}"),
-                                )
-                            }
-                        }
                     }
                 }
 
@@ -762,40 +681,6 @@ fun BookDetailScreen(
                     onAddWord = { showVocabDialog = true },
                     onAddToWishlist = { showWishlistDialog = true },
                 )
-
-                // Editorial A4 PDF Book Journal Export
-                OutlinedButton(
-                    onClick = {
-                        BookJournalPdfExporter.exportSingleBookJournalPdf(
-                            context = context,
-                            book = book,
-                            userBook = userBook,
-                            quotes = bookQuotes,
-                            pageNotes = pageNotes,
-                        ).onSuccess { pdfFile ->
-                            BookJournalPdfExporter.sharePdfFile(
-                                context = context,
-                                file = pdfFile,
-                                subject = "${book.title} — PDF Kitap Günlüğü",
-                            )
-                        }.onFailure { err ->
-                            onNotify(err.localizedMessage ?: "PDF oluşturulamadı.")
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("detail_export_pdf_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PictureAsPdf,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("PDF Kitap Günlüğü Oluştur")
-                }
 
                 // Reading speed & estimated finish date when reading a book with known pages
                 val effectiveTotalPages = userBook?.pageCount?.toInt()?.takeIf { it > 0 } ?: book.pageCount ?: 0
@@ -1029,7 +914,6 @@ fun BookDetailScreen(
                         ReviewCard(
                             review = review,
                             isOwnReview = review.userId == currentUserId,
-                            canDelete = review.userId == currentUserId || isAdmin,
                             onEdit = { showReviewDialog = true },
                             onDelete = { onDeleteReview(review.id) },
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
@@ -1340,7 +1224,6 @@ private fun MetaPill(content: @Composable () -> Unit) {
 private fun ReviewCard(
     review: BookReview,
     isOwnReview: Boolean,
-    canDelete: Boolean = isOwnReview,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1409,12 +1292,7 @@ private fun ReviewCard(
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Outlined.EditNote, contentDescription = "Yorumu düzenle", modifier = Modifier.size(20.dp))
                     }
-                }
-                if (canDelete) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("review_delete_${review.id}"),
-                    ) {
+                    IconButton(onClick = onDelete) {
                         Icon(
                             Icons.Outlined.DeleteOutline,
                             contentDescription = "Yorumu sil",
@@ -1479,32 +1357,10 @@ private fun ReviewEditorDialog(
     var rating by remember { mutableIntStateOf(initialRating.coerceIn(1, 5)) }
     var comment by remember { mutableStateOf(initialComment) }
     var spoiler by remember { mutableStateOf(initialSpoiler) }
-    var voiceError by remember { mutableStateOf<String?>(null) }
-    val startVoice = rememberVoiceDictationLauncher(
-        promptText = "Kitap yorumunuzu söyleyin…",
-        onResult = { spoken ->
-            voiceError = null
-            comment = (if (comment.isBlank()) spoken else "$comment $spoken").take(2000)
-        },
-        onUnavailable = { voiceError = it },
-    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Yorum ve Puan", fontFamily = LoraFontFamily)
-                VoiceDictationIconButton(
-                    onClick = startVoice,
-                    contentDescription = "Yorumu sesle yazdır",
-                    modifier = Modifier.testTag("review_voice_button"),
-                )
-            }
-        },
+        title = { Text("Yorum ve Puan", fontFamily = LoraFontFamily) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1524,13 +1380,6 @@ private fun ReviewEditorDialog(
                         .fillMaxWidth()
                         .testTag("review_comment_input"),
                 )
-                if (!voiceError.isNullOrBlank()) {
-                    Text(
-                        text = voiceError.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -1610,50 +1459,19 @@ private fun NotesEditorDialog(
     onConfirm: (String) -> Unit,
 ) {
     var notes by remember { mutableStateOf(initialNotes) }
-    var voiceError by remember { mutableStateOf<String?>(null) }
-    val startVoice = rememberVoiceDictationLauncher(
-        promptText = "Kişisel kitap notunuzu söyleyin…",
-        onResult = { spoken ->
-            voiceError = null
-            notes = (if (notes.isBlank()) spoken else "$notes $spoken").take(2000)
-        },
-        onUnavailable = { voiceError = it },
-    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Kişisel Notlarım", fontFamily = LoraFontFamily)
-                VoiceDictationIconButton(
-                    onClick = startVoice,
-                    contentDescription = "Notu sesle yazdır",
-                    modifier = Modifier.testTag("notes_voice_button"),
-                )
-            }
-        },
+        title = { Text("Kişisel Notlarım", fontFamily = LoraFontFamily) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { if (it.length <= 2000) notes = it },
-                    placeholder = { Text("Altını çizdiğiniz cümleler, düşünceleriniz...") },
-                    minLines = 4,
-                    maxLines = 8,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (!voiceError.isNullOrBlank()) {
-                    Text(
-                        text = voiceError.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { if (it.length <= 2000) notes = it },
+                placeholder = { Text("Altını çizdiğiniz cümleler, düşünceleriniz...") },
+                minLines = 4,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
         confirmButton = {
             Button(onClick = { onConfirm(notes.trim()) }) { Text("Kaydet") }

@@ -67,7 +67,6 @@ import androidx.compose.material.icons.rounded.HowToVote
 import androidx.compose.material3.Button
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.data.model.AdminUserDetailData
-import com.example.data.model.BannedUser
 import com.example.data.model.BookQuote
 import com.example.data.model.CatalogBook
 import com.example.data.model.ClubSpotlight
@@ -76,8 +75,6 @@ import com.example.data.model.ReadingStatus
 import com.example.data.model.UserBook
 import com.example.data.model.UserProfile
 import com.example.data.model.WishlistItem
-import com.example.data.model.isAdminEmail
-import com.example.ui.components.AdminUserModerationCard
 import com.example.ui.components.BookCoverImage
 import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.StarGold
@@ -120,8 +117,6 @@ fun AdminPanelScreen(
     onCreatePoll: (title: String, monthLabel: String, options: List<Pair<String, String>>) -> Unit = { _, _, _ -> },
     onCreateDiscussion: (questionTitle: String, questionPrompt: String, weekLabel: String) -> Unit = { _, _, _ -> },
     onPublishOfficialQuote: (text: String, bookTitle: String, bookAuthor: String) -> Unit = { _, _, _ -> },
-    onBanUser: (profile: UserProfile, reason: String) -> Unit = { _, _ -> },
-    onUnbanUser: (profile: UserProfile) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val selectedProfile = uiState.selectedUserProfile
@@ -195,18 +190,13 @@ fun AdminPanelScreen(
         )
 
         if (selectedProfile != null) {
-            val selectedUid = selectedProfile.userId.ifBlank { selectedProfile.id }
             AdminUserDetailContent(
                 profile = selectedProfile,
                 detail = uiState.selectedUserDetail,
-                banInfo = uiState.bannedUsers[selectedUid],
-                isModerating = uiState.isModerating,
                 isLoading = uiState.isLoadingDetail,
                 error = uiState.detailError,
                 onRetry = onRefreshSelectedUser,
                 onOpenBook = onOpenBook,
-                onBanUser = { reason -> onBanUser(selectedProfile, reason) },
-                onUnbanUser = { onUnbanUser(selectedProfile) },
             )
         } else {
             AdminUserListContent(
@@ -236,16 +226,15 @@ private fun AdminUserListContent(
     onSelectUser: (UserProfile) -> Unit,
     onRetry: () -> Unit,
 ) {
-    var showBannedOnly by remember { mutableStateOf(false) }
-    val filteredUsers = remember(uiState.users, uiState.searchQuery, uiState.bannedUsers, showBannedOnly) {
+    val filteredUsers = remember(uiState.users, uiState.searchQuery) {
         val q = uiState.searchQuery.trim().lowercase(Locale.forLanguageTag("tr-TR"))
-        uiState.users.filter { user ->
-            val uid = user.userId.ifBlank { user.id }
-            val matchesBan = !showBannedOnly || uiState.bannedUsers.containsKey(uid)
-            val matchesQuery = q.isEmpty() ||
+        if (q.isEmpty()) {
+            uiState.users
+        } else {
+            uiState.users.filter { user ->
                 user.displayName.lowercase(Locale.forLanguageTag("tr-TR")).contains(q) ||
-                user.email.orEmpty().lowercase(Locale.ROOT).contains(q)
-            matchesBan && matchesQuery
+                    user.email.orEmpty().lowercase(Locale.ROOT).contains(q)
+            }
         }
     }
 
@@ -315,44 +304,28 @@ private fun AdminUserListContent(
             )
         }
 
-        // Search filter + Banned filter chips
+        // Search filter
         item(key = "admin_search") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("İsim veya e-posta ile kullanıcı ara…") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (uiState.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Temizle")
-                            }
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("İsim veya e-posta ile kullanıcı ara…") },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "Temizle")
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_user_search_input"),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !showBannedOnly,
-                        onClick = { showBannedOnly = false },
-                        label = { Text("Tümü (${uiState.users.size})") },
-                        modifier = Modifier.testTag("admin_filter_all_users"),
-                    )
-                    FilterChip(
-                        selected = showBannedOnly,
-                        onClick = { showBannedOnly = true },
-                        label = { Text("Banlılar (${uiState.bannedUsers.size})") },
-                        modifier = Modifier.testTag("admin_filter_banned_users"),
-                    )
-                }
-            }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_user_search_input"),
+            )
         }
 
         when {
@@ -429,10 +402,8 @@ private fun AdminUserListContent(
                     items = filteredUsers,
                     key = { it.userId.ifBlank { it.id } },
                 ) { user ->
-                    val uid = user.userId.ifBlank { user.id }
                     AdminUserRowCard(
                         profile = user,
-                        isBanned = uiState.bannedUsers.containsKey(uid),
                         onClick = { onSelectUser(user) },
                     )
                 }
@@ -444,7 +415,6 @@ private fun AdminUserListContent(
 @Composable
 private fun AdminUserRowCard(
     profile: UserProfile,
-    isBanned: Boolean = false,
     onClick: () -> Unit,
 ) {
     val uid = profile.userId.ifBlank { profile.id }
@@ -493,34 +463,14 @@ private fun AdminUserRowCard(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = name,
-                        fontFamily = LoraFontFamily,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (isBanned) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.testTag("admin_banned_badge_$uid"),
-                        ) {
-                            Text(
-                                text = "Banlı",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = name,
+                    fontFamily = LoraFontFamily,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (!profile.email.isNullOrBlank()) {
                     Text(
                         text = profile.email,
@@ -556,14 +506,10 @@ private fun AdminUserRowCard(
 private fun AdminUserDetailContent(
     profile: UserProfile,
     detail: AdminUserDetailData?,
-    banInfo: BannedUser?,
-    isModerating: Boolean,
     isLoading: Boolean,
     error: String?,
     onRetry: () -> Unit,
     onOpenBook: (CatalogBook) -> Unit,
-    onBanUser: (String) -> Unit,
-    onUnbanUser: () -> Unit,
 ) {
     var selectedTab by remember(profile.userId) { mutableStateOf(AdminDetailTab.ALL_BOOKS) }
 
@@ -700,18 +646,6 @@ private fun AdminUserDetailContent(
                             }
                         }
                     }
-                }
-
-                // Moderation & Ban/Unban controls
-                item(key = "user_moderation") {
-                    AdminUserModerationCard(
-                        userName = profile.displayName.ifBlank { "Okur" },
-                        banInfo = banInfo,
-                        isSelfAdmin = isAdminEmail(profile.email),
-                        isBusy = isModerating,
-                        onBanConfirm = onBanUser,
-                        onUnban = onUnbanUser,
-                    )
                 }
 
                 // Category tabs

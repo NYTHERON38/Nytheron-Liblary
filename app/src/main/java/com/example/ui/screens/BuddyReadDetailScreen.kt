@@ -72,8 +72,6 @@ fun BuddyReadDetailScreen(
     onUpdateMyPage: (Int) -> Unit,
     onAddNote: (pageNumber: Int, text: String) -> Unit,
     onDeleteBuddyRead: () -> Unit,
-    isAdmin: Boolean = false,
-    onDeleteNote: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -320,36 +318,17 @@ fun BuddyReadDetailScreen(
                                     Text(
                                         text = if (isOwn) "${note.authorName} (Sen)" else note.authorName,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        modifier = Modifier.weight(1f),
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
                                     ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                        ) {
-                                            Text(
-                                                text = "Sayfa ${note.pageNumber}",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                                            )
-                                        }
-                                        if ((isOwn || isAdmin) && note.id.isNotBlank()) {
-                                            IconButton(
-                                                onClick = { onDeleteNote(note.id) },
-                                                modifier = Modifier.testTag("buddy_note_delete_${note.id}"),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.DeleteOutline,
-                                                    contentDescription = "Mesajı Sil",
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = "Sayfa ${note.pageNumber}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                        )
                                     }
                                 }
 

@@ -598,6 +598,51 @@ class AllScreensRenderTest {
     }
 
     @Test
+    fun readingAnalyticsScreen_blocksLockedMilestonePreviewForRegularUsers_allowsForAdmin() {
+        val stats = computeReadingStats(
+            sessions = listOf(
+                ReadingSession(id = "s1", userId = "u1", bookId = "OL123W", bookTitle = "Kitap", durationSeconds = 600, pagesRead = 15, sessionDate = todayIsoDate())
+            ),
+            books = listOf(sampleUserBook),
+            dailyPageGoal = 10,
+            dailyMinuteGoal = 10,
+        )
+        var previewed: StreakMilestone? = null
+        var lockNotice: String? = null
+        val isAdminFlag = androidx.compose.runtime.mutableStateOf(false)
+
+        composeRule.setContent {
+            KitaplikTheme {
+                ReadingAnalyticsScreen(
+                    stats = stats,
+                    books = listOf(sampleUserBook),
+                    readerName = "Arkadaş",
+                    dailyPageGoal = 10,
+                    dailyMinuteGoal = 10,
+                    onUpdateDailyGoals = { _, _ -> },
+                    onOpenDailyCheckIn = {},
+                    onPreviewMilestone = { previewed = it },
+                    canPreviewLockedMilestones = isAdminFlag.value,
+                    onNotify = { lockNotice = it },
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("milestone_tile_legendary"))
+        // Regular user (non-admin) tapping locked LEGENDARY MUST NOT open preview
+        composeRule.onNodeWithTag("milestone_tile_legendary").performClick()
+        assertEquals(null, previewed)
+        assertTrue(lockNotice?.contains("1000") == true)
+
+        // Admin user tapping locked LEGENDARY CAN preview
+        isAdminFlag.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("milestone_tile_legendary").performClick()
+        assertEquals(StreakMilestone.LEGENDARY, previewed)
+    }
+
+    @Test
     fun socialClubScreen_rendersFriendsStreaksFeedLeaderboardAndRecommendations() {
         val friendProfile = ClubProfile(
             id = "u2",
@@ -635,6 +680,14 @@ class AllScreensRenderTest {
                     profilesState = UiState.Success(listOf(friendProfile)),
                     activitiesState = UiState.Success(listOf(activity)),
                     recommendationsState = UiState.Success(listOf(rec)),
+                    friends = listOf(
+                        com.example.data.model.FriendConnection(
+                            id = "u1_u2",
+                            userId = "u1",
+                            friendUid = "u2",
+                            friendName = "Ali Okur",
+                        )
+                    ),
                     onOpenBook = {},
                     onAddRecommendedToShelf = {},
                     onDeleteRecommendation = {},
@@ -646,8 +699,17 @@ class AllScreensRenderTest {
         }
         composeRule.onNodeWithTag("social_club_screen").assertExists()
         composeRule.onNodeWithTag("friend_streak_card_u2").assertExists()
+        composeRule.onNodeWithTag("social_club_screen")
+            .performScrollToNode(hasTestTag("club_subtabs_row"))
+        composeRule.onNodeWithTag("club_subtabs_row")
+            .performScrollToNode(hasTestTag("club_tab_leaderboard"))
         composeRule.onNodeWithTag("club_tab_leaderboard").assertExists().performClick()
+        composeRule.onNodeWithTag("club_subtabs_row")
+            .performScrollToNode(hasTestTag("club_tab_recommendations"))
         composeRule.onNodeWithTag("club_tab_recommendations").assertExists().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("social_club_screen")
+            .performScrollToNode(hasTestTag("rec_add_to_shelf_r1"))
         composeRule.onNodeWithTag("rec_add_to_shelf_r1").assertExists()
     }
 
@@ -752,4 +814,643 @@ class AllScreensRenderTest {
         composeRule.onNodeWithTag("recommend_target_u2").assertExists()
         composeRule.onNodeWithTag("recommend_confirm_button").assertExists()
     }
+
+    @Test
+    fun streakShield_readerDna_bingo_timeline_andInviteCode_enginesWorkAccurately() {
+        val today = com.example.data.model.offsetIsoDate(0)
+        val yesterday = com.example.data.model.offsetIsoDate(-1)
+        val twoDaysAgo = com.example.data.model.offsetIsoDate(-2)
+        val threeDaysAgo = com.example.data.model.offsetIsoDate(-3)
+        val currentMonth = com.example.data.model.currentYearMonthIso()
+
+        val sessions = listOf(
+            ReadingSession(id = "s_today", userId = "u1", bookId = "b1", bookTitle = "Kitap", durationSeconds = 0, pagesRead = 12, sessionDate = today),
+            ReadingSession(id = "s_2ago", userId = "u1", bookId = "b1", bookTitle = "Kitap", durationSeconds = 0, pagesRead = 15, sessionDate = twoDaysAgo),
+            ReadingSession(id = "s_3ago", userId = "u1", bookId = "b1", bookTitle = "Kitap", durationSeconds = 0, pagesRead = 15, sessionDate = threeDaysAgo),
+        )
+
+        // Fresh profile: 5 monthly shields available, yesterday missed while 2 days ago active -> canRescueNow == true
+        val freshProfile = UserProfile(id = "u1", userId = "u1", streakShieldsMonth = currentMonth, streakShieldsUsed = 0L)
+        val status = com.example.data.model.computeStreakShieldStatus(freshProfile, sessions, dailyPageGoal = 10, dailyMinuteGoal = 10)
+        assertEquals(5, status.remainingShields)
+        assertEquals(yesterday, status.rescueCandidateDateIso)
+        assertTrue(status.canRescueNow)
+        assertEquals(4, status.recoverableStreakDays)
+
+        // Quota exhausted (5/5 used) -> cannot rescue
+        val exhaustedProfile = freshProfile.copy(streakShieldsUsed = 5L)
+        val exhausted = com.example.data.model.computeStreakShieldStatus(exhaustedProfile, sessions, dailyPageGoal = 10, dailyMinuteGoal = 10)
+        assertEquals(0, exhausted.remainingShields)
+        assertFalse(exhausted.canRescueNow)
+
+        // Once yesterday is shielded, computeReadingStats bridges the gap into a 4-day streak!
+        val rescuedStats = computeReadingStats(
+            sessions = sessions,
+            books = listOf(sampleUserBook),
+            dailyPageGoal = 10,
+            dailyMinuteGoal = 10,
+            shieldedDates = setOf(yesterday),
+        )
+        assertEquals(4, rescuedStats.currentStreak)
+
+        // Reader DNA
+        val taggedBooks = listOf(
+            sampleUserBook.copy(id = "b1", moodTags = listOf("thrilling", "thoughtful")),
+            sampleUserBook.copy(id = "b2", moodTags = listOf("thrilling")),
+        )
+        val dna = com.example.data.model.computeReaderDna(taggedBooks)
+        assertEquals("Sayfa Avcısı", dna.personaTitleTr)
+        assertEquals(2, dna.taggedBookCount)
+        assertEquals(2, dna.entries.size)
+
+        // Monthly 3x3 Bingo
+        val bingo = com.example.data.model.computeMonthlyBingo(taggedBooks, sessions, emptyList(), rescuedStats)
+        assertEquals(9, bingo.cells.size)
+
+        // Monthly Reading Timeline
+        val timelineBooks = listOf(
+            sampleUserBook.copy(id = "t1", status = ReadingStatus.READ.key, finishedDate = "2027-01-01"),
+            sampleUserBook.copy(id = "t2", status = ReadingStatus.READ.key, finishedDate = "2026-12-18"),
+        )
+        val timeline = com.example.data.model.computeReadingTimeline(timelineBooks)
+        assertEquals(2, timeline.size)
+        assertEquals("2027-01", timeline[0].yearMonthKey)
+        assertEquals("2026-12", timeline[1].yearMonthKey)
+
+        // Deterministic invite code
+        val code1 = com.example.data.model.generateInviteCode("alice_uid_123")
+        val code2 = com.example.data.model.generateInviteCode("alice_uid_123")
+        assertEquals(code1, code2)
+        assertTrue(code1.startsWith("NYT-") && code1.length == 8)
+    }
+
+    @Test
+    fun friendProfileScreen_rendersZeroPiiProfileAndActions() {
+        val friend = ClubProfile(
+            id = "u2",
+            userId = "u2",
+            displayName = "Zeynep Okur",
+            inviteCode = "NYT-7K4M",
+            currentStreakDays = 50L,
+            longestStreakDays = 100L,
+            monthlyPages = 540L,
+            yearlyBooks = 14L,
+            readerPersona = "Gece Filozofu",
+            topMoods = listOf("thoughtful", "emotional"),
+            recentFinishedTitles = listOf("Kürk Mantolu Madonna", "Saatleri Ayarlama Enstitüsü"),
+        )
+        composeRule.setContent {
+            KitaplikTheme {
+                com.example.ui.screens.FriendProfileScreen(
+                    profile = friend,
+                    currentUserId = "u1",
+                    isFriend = false,
+                    myBooks = listOf(sampleUserBook),
+                    onBack = {},
+                    onToggleFriend = {},
+                    onStartDuel = {},
+                    onStartBuddyRead = {},
+                    onInspectUnlockedMilestone = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("friend_profile_screen").assertExists()
+        composeRule.onNodeWithTag("friend_profile_toggle_friend_button").assertExists()
+        composeRule.onNodeWithTag("friend_profile_start_duel_button").assertExists()
+        composeRule.onNodeWithTag("friend_profile_start_buddy_read_button").assertExists()
+    }
+
+    @Test
+    fun buddyReadDetailScreen_hidesAheadPartnerNoteBehindSpoilerLockUntilTapped() {
+        val room = com.example.data.model.BuddyRead(
+            id = "br1",
+            memberUids = listOf("u1", "u2"),
+            creatorUid = "u1",
+            partnerUid = "u2",
+            creatorName = "Ömer",
+            partnerName = "Ali",
+            bookId = "OL123W",
+            bookTitle = "Kürk Mantolu Madonna",
+            bookAuthor = "Sabahattin Ali",
+            pageCount = 160L,
+            creatorPage = 45L,
+            partnerPage = 130L,
+            status = "active",
+        )
+        val secretNote = com.example.data.model.BuddyReadNote(
+            id = "n1",
+            memberUids = listOf("u1", "u2"),
+            authorUid = "u2",
+            authorName = "Ali",
+            pageNumber = 120L,
+            text = "GIZLI_SON_SPOILER_METNI",
+        )
+        composeRule.setContent {
+            KitaplikTheme {
+                com.example.ui.screens.BuddyReadDetailScreen(
+                    buddyRead = room,
+                    currentUserId = "u1",
+                    notesState = UiState.Success(listOf(secretNote)),
+                    onBack = {},
+                    onUpdateMyPage = {},
+                    onAddNote = { _, _ -> },
+                    onDeleteBuddyRead = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("buddy_read_detail_screen").assertExists()
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("buddy_note_spoiler_lock_n1"))
+        composeRule.onNodeWithTag("buddy_note_spoiler_lock_n1").assertExists()
+        // Secret note must NOT be visible before reveal
+        composeRule.onNode(androidx.compose.ui.test.hasText("GIZLI_SON_SPOILER_METNI")).assertDoesNotExist()
+        // Tapping spoiler lock reveals the note
+        composeRule.onNodeWithTag("buddy_note_spoiler_lock_n1").performClick()
+        composeRule.onNode(androidx.compose.ui.test.hasText("GIZLI_SON_SPOILER_METNI")).assertExists()
+    }
+
+    @Test
+    fun bookPickerWheel_onboardingWizard_andQuoteWidget_workCleanly() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val quote = BookQuote(
+            id = "q_daily",
+            userId = "u1",
+            bookId = "OL123W",
+            bookTitle = "Kürk Mantolu Madonna",
+            bookAuthor = "Sabahattin Ali",
+            text = "İnsan, kendisini en çok anlayan yerde huzur bulur.",
+        )
+        com.example.widget.NytheronQuoteWidgetProvider.saveQuotesSnapshot(
+            context = ctx,
+            quotes = listOf(quote),
+            sourceMode = com.example.data.preferences.QuoteWidgetSourceMode.PERSONAL,
+        )
+        val loaded = com.example.widget.NytheronQuoteWidgetProvider.loadDailyQuoteSnapshot(ctx)
+        assertEquals(1, loaded.totalSavedQuotes)
+        assertEquals("Kürk Mantolu Madonna", loaded.bookTitle)
+        val views = com.example.widget.NytheronQuoteWidgetProvider.buildRemoteViews(ctx, loaded)
+        assertTrue(views.layoutId != 0)
+
+        composeRule.setContent {
+            KitaplikTheme {
+                com.example.ui.components.BookPickerWheelDialog(
+                    books = listOf(sampleUserBook.copy(status = ReadingStatus.WANT_TO_READ.key)),
+                    onDismiss = {},
+                    onOpenBook = {},
+                    onStartReading = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("book_picker_wheel_dialog").assertExists()
+        composeRule.onNodeWithTag("wheel_spin_button").assertExists()
+    }
+
+    @Test
+    fun onboardingWizardDialog_rendersStepsAndSkip() {
+        composeRule.setContent {
+            KitaplikTheme {
+                com.example.ui.components.OnboardingWizardDialog(
+                    onComplete = { _, _, _ -> },
+                    onSkip = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("onboarding_wizard_dialog").assertExists()
+        composeRule.onNodeWithTag("onboarding_skip_button").assertExists()
+    }
+
+    @Test
+    fun flagshipEngines_classicQuotesPool_xpTrophies_rhythm_series_budget_andGlobalSearch_work() {
+        // 1. 156+ curated quotes, per-user deterministic shuffle gives distinct orders & never runs out
+        assertTrue(com.example.data.model.ClassicQuotesPool.allClassics.size >= 155)
+        val userAShuffled = com.example.data.model.ClassicQuotesPool.shuffledForUser("user_alpha", 0)
+        val userBShuffled = com.example.data.model.ClassicQuotesPool.shuffledForUser("user_beta", 0)
+        assertEquals(com.example.data.model.ClassicQuotesPool.allClassics.size, userAShuffled.size)
+        assertTrue(userAShuffled.take(5).map { it.text } != userBShuffled.take(5).map { it.text })
+        val cycle0 = com.example.data.model.ClassicQuotesPool.quoteForDay("user_alpha", dayOffset = 0, epochDay = 20000)
+        val cycle2 = com.example.data.model.ClassicQuotesPool.quoteForDay("user_alpha", dayOffset = 500, epochDay = 20000)
+        assertTrue(cycle0.text.isNotBlank() && cycle2.text.isNotBlank())
+
+        // 2. XP, Trophies, Rhythm, Series, Budget & Global Search
+        val seriesBook1 = sampleUserBook.copy(
+            id = "s1",
+            bookId = "s1",
+            title = "Dune 1",
+            status = ReadingStatus.READ.key,
+            seriesName = "Dune",
+            seriesOrder = 1L,
+            priceTry = 250L,
+            characterNotes = listOf(com.example.data.model.BookCharacterEntry("Paul Atreides", "Başkahraman", "Arrakis varisi").encode()),
+        )
+        val seriesBook2 = sampleUserBook.copy(
+            id = "s2",
+            bookId = "s2",
+            title = "Dune Mesihi",
+            status = ReadingStatus.READING.key,
+            seriesName = "Dune",
+            seriesOrder = 2L,
+            priceTry = 200L,
+        )
+        val sessions = listOf(
+            ReadingSession(id = "rs1", userId = "u1", bookId = "s1", bookTitle = "Dune 1", durationSeconds = 1800, pagesRead = 60, sessionDate = "2027-01-01", hourOfDay = 23L),
+        )
+        val quotes = listOf(
+            BookQuote(id = "q1", userId = "u1", bookId = "s1", bookTitle = "Dune 1", bookAuthor = "Frank Herbert", text = "Korku aklın katilidir.", isFavorite = true),
+        )
+        val xp = com.example.data.model.computeXpAndRank(listOf(seriesBook1, seriesBook2), sessions, quotes.size, 1, 3, 15)
+        assertTrue(xp.totalXp > 0)
+        val trophies = com.example.data.model.computeReadingTrophies(listOf(seriesBook1, seriesBook2), sessions, quotes, 1, 15)
+        assertEquals(10, trophies.size)
+        val rhythm = com.example.data.model.computeReadingRhythm(sessions)
+        assertEquals("Gece Kuşu Okur", rhythm.archetypeTitleTr)
+        val series = com.example.data.model.computeSeriesProgress(listOf(seriesBook1, seriesBook2))
+        assertEquals(1, series.size)
+        assertEquals(1, series[0].completedCount)
+        assertEquals("Dune Mesihi", series[0].nextBook?.title)
+        val budget = com.example.data.model.computeLibraryBudget(listOf(seriesBook1, seriesBook2), emptyList())
+        assertEquals(450L, budget.ownedTotalTry)
+        val searchHits = com.example.data.model.searchAcrossAllLibraryNotes(
+            query = "Paul",
+            books = listOf(seriesBook1, seriesBook2),
+            quotes = quotes,
+            pageNotes = emptyList(),
+            vocab = emptyList(),
+        )
+        assertTrue(searchHits.any { it.type == com.example.data.model.GlobalSearchHitType.CHARACTER })
+    }
+
+    @Test
+    fun allFiveHomeWidgets_buildRemoteViewsCleanly() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        // Widget 1: Streak
+        val streakViews = com.example.widget.NytheronStreakWidgetProvider.buildRemoteViews(ctx)
+        assertTrue(streakViews.layoutId != 0)
+
+        // Widget 2: Endless Quote
+        com.example.widget.NytheronQuoteWidgetProvider.saveQuotesSnapshot(
+            context = ctx,
+            quotes = emptyList(),
+            clubQuotes = emptyList(),
+            userSeed = "reader_xyz",
+            sourceMode = com.example.data.preferences.QuoteWidgetSourceMode.MIXED,
+            visualStyle = com.example.data.preferences.QuoteWidgetVisualStyle.ANTIQUE_PARCHMENT,
+        )
+        val quoteViews = com.example.widget.NytheronQuoteWidgetProvider.buildRemoteViews(ctx)
+        assertTrue(quoteViews.layoutId != 0)
+
+        // Widget 3: Current Active Book
+        com.example.widget.NytheronCurrentBookWidgetProvider.saveSnapshot(ctx, "Kürk Mantolu Madonna", "Sabahattin Ali", 80, 160)
+        val bookViews = com.example.widget.NytheronCurrentBookWidgetProvider.buildRemoteViews(ctx)
+        assertTrue(bookViews.layoutId != 0)
+
+        // Widget 4: Weekly Rank & 7-Day Momentum
+        com.example.widget.NytheronWeeklyRankWidgetProvider.saveSnapshot(ctx, "Kütüphane Bilgesi", 1250, 340, 14, listOf(true, true, false, true, true, true, true))
+        val rankViews = com.example.widget.NytheronWeeklyRankWidgetProvider.buildRemoteViews(ctx)
+        assertTrue(rankViews.layoutId != 0)
+
+        // Widget 5: Quick Log
+        com.example.widget.NytheronQuickLogWidgetProvider.saveSnapshot(ctx, 18, 25)
+        val quickViews = com.example.widget.NytheronQuickLogWidgetProvider.buildRemoteViews(ctx)
+        assertTrue(quickViews.layoutId != 0)
+    }
+
+    @Test
+    fun flagshipDialogsAndClubExpansionWidgets_renderCleanly() {
+        val samplePoll = com.example.data.model.ClubBookPoll(
+            id = "p1",
+            title = "Mayıs Ayı Kitabı",
+            monthLabel = "Mayıs 2026",
+            optionTitles = listOf("Tutunamayanlar", "Saatleri Ayarlama Enstitüsü"),
+            optionAuthors = listOf("Oğuz Atay", "Ahmet Hamdi Tanpınar"),
+            votes = mapOf("u1" to 0L),
+            status = "open",
+            createdByUid = "admin",
+        )
+        val samplePack = com.example.data.model.BlindBookPack(
+            id = "bp1",
+            memberUids = listOf("u2", "u1"),
+            fromUserId = "u2",
+            fromUserName = "Zeynep",
+            toUserId = "u1",
+            toUserName = "Ömer",
+            clueMoods = listOf("thoughtful", "emotional"),
+            clueHint = "Berlin'de unutulmaz bir aşk hikayesi",
+            bookId = "OL123W",
+            bookTitle = "Kürk Mantolu Madonna",
+            bookAuthor = "Sabahattin Ali",
+            opened = false,
+        )
+        composeRule.setContent {
+            KitaplikTheme(palette = com.example.ui.theme.AppThemePalette.COBALT_PARCHMENT) {
+                androidx.compose.foundation.layout.Column {
+                    com.example.ui.components.ClubBookPollCard(
+                        poll = samplePoll,
+                        currentUserId = "u1",
+                        isAdmin = true,
+                        onVote = {},
+                        onClosePoll = {},
+                    )
+                    com.example.ui.components.BlindBookPackCard(
+                        pack = samplePack,
+                        currentUserId = "u1",
+                        onUnwrap = {},
+                        onOpenBook = {},
+                        onAddToShelf = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("club_poll_card_p1").assertExists()
+        composeRule.onNodeWithTag("club_poll_option_p1_0").assertExists()
+        composeRule.onNodeWithTag("blind_pack_card_bp1").assertExists()
+        composeRule.onNodeWithTag("blind_pack_unwrap_bp1").assertExists()
+    }
+
+    @Test
+    fun brandLogoAndLaunchSplash_adaptToThemeAndCompleteCleanly() {
+        var splashFinished = false
+        composeRule.setContent {
+            KitaplikTheme(
+                darkTheme = true,
+                palette = com.example.ui.theme.AppThemePalette.EMERALD_LIBRARY,
+            ) {
+                androidx.compose.foundation.layout.Box {
+                    com.example.ui.components.NytheronBrandLogo(
+                        size = androidx.compose.ui.unit.Dp(84f),
+                        animatedSheen = true,
+                    )
+                    com.example.ui.components.NytheronLaunchSplashOverlay(
+                        onFinished = { splashFinished = true },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(splashFinished)
+    }
+
+    @Test
+    fun socialClubScreen_hidesStrangersAndRendersIncomingFriendRequests() {
+        val strangerProfile = ClubProfile(
+            id = "u_stranger",
+            userId = "u_stranger",
+            displayName = "Yabancı Okur",
+            currentStreakDays = 99L,
+        )
+        val pendingIncoming = com.example.data.model.Friendship(
+            id = "u1_u3",
+            memberUids = listOf("u1", "u3"),
+            requesterUid = "u3",
+            requesterName = "Deniz Okur",
+            recipientUid = "u1",
+            recipientName = "Ömer",
+            status = "pending",
+        )
+        var acceptedId: String? = null
+        composeRule.setContent {
+            KitaplikTheme {
+                SocialClubScreen(
+                    currentUserId = "u1",
+                    profilesState = UiState.Success(listOf(strangerProfile)),
+                    activitiesState = UiState.Success(emptyList()),
+                    recommendationsState = UiState.Success(emptyList()),
+                    friends = emptyList(),
+                    incomingFriendRequests = listOf(pendingIncoming),
+                    onAcceptFriendRequest = { acceptedId = it.id },
+                    onOpenBook = {},
+                    onAddRecommendedToShelf = {},
+                    onDeleteRecommendation = {},
+                    onOpenDailyCheckIn = {},
+                    onOpenStreakAnalytics = {},
+                    onPreviewMilestone = {},
+                )
+            }
+        }
+        // Strangers must NEVER appear before mutual friendship is accepted
+        composeRule.onNodeWithTag("friend_streak_card_u_stranger").assertDoesNotExist()
+        // Incoming friend request is shown with Accept button
+        composeRule.onNodeWithTag("incoming_friend_request_u1_u3").assertExists()
+        composeRule.onNodeWithTag("accept_friend_request_u1_u3").assertExists().performClick()
+        assertEquals("u1_u3", acceptedId)
+    }
+
+    @Test
+    fun turkishPublisherCatalog_includesAllFourPublishersAndEphesusNaming() {
+        val publishers = com.example.data.model.TurkishPublisher.entries
+        assertEquals(4, publishers.size)
+        assertTrue(publishers.any { it == com.example.data.model.TurkishPublisher.IS_BANKASI })
+        assertTrue(publishers.any { it == com.example.data.model.TurkishPublisher.PEGASUS })
+        assertTrue(publishers.any { it == com.example.data.model.TurkishPublisher.EPSILON })
+        assertTrue(publishers.any { it == com.example.data.model.TurkishPublisher.EPHESUS })
+        assertEquals("Ephesus Yayınları", com.example.data.model.TurkishPublisher.EPHESUS.displayName)
+        assertEquals("Ephesus", com.example.data.model.TurkishPublisher.EPHESUS.shortName)
+
+        // Each publisher has a rich curated foundation with publisher tags populated
+        publishers.forEach { pub ->
+            val books = com.example.data.model.TurkishPublisherCatalog.curatedBooksFor(pub)
+            assertTrue("${pub.displayName} should have >= 25 curated books", books.size >= 25)
+            assertTrue(books.all { it.publisher == pub.displayName })
+        }
+
+        // Publisher query detection works for all 4 publishers
+        assertEquals(
+            com.example.data.model.TurkishPublisher.EPHESUS,
+            com.example.data.model.TurkishPublisher.detectFromQuery("ephesus yayınları")?.first,
+        )
+        assertEquals(
+            com.example.data.model.TurkishPublisher.EPSILON,
+            com.example.data.model.TurkishPublisher.detectFromQuery("epsilon")?.first,
+        )
+        assertEquals(
+            com.example.data.model.TurkishPublisher.PEGASUS,
+            com.example.data.model.TurkishPublisher.detectFromQuery("pegasus")?.first,
+        )
+        assertEquals(
+            com.example.data.model.TurkishPublisher.IS_BANKASI,
+            com.example.data.model.TurkishPublisher.detectFromQuery("türkiye iş bankası")?.first,
+        )
+    }
+
+    @Test
+    fun exploreScreen_rendersAllFourTurkishPublisherCardsAndSelection() {
+        var selectedPub: com.example.data.model.TurkishPublisher? = null
+        composeRule.setContent {
+            KitaplikTheme {
+                ExploreScreen(
+                    uiState = ExploreUiState(
+                        books = com.example.data.model.TurkishPublisherCatalog.curatedBooksFor(
+                            com.example.data.model.TurkishPublisher.EPHESUS
+                        ).take(5),
+                        isLoading = false,
+                        activePublisher = com.example.data.model.TurkishPublisher.EPHESUS,
+                    ),
+                    userBooksMap = emptyMap(),
+                    onQueryChange = {},
+                    onSubmitSearch = {},
+                    onClearSearch = {},
+                    onSelectCategory = {},
+                    onUpdateFilters = {},
+                    onResetFilters = {},
+                    onOpenScanner = {},
+                    onRefresh = {},
+                    onLoadMore = {},
+                    onBookClick = {},
+                    onQuickBookmark = {},
+                    onSelectPublisher = { selectedPub = it },
+                    onClearPublisher = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("explore_publishers_strip").assertExists()
+        composeRule.onNodeWithTag("publisher_card_is_bankasi").assertExists()
+        composeRule.onNodeWithTag("publisher_card_pegasus").assertExists()
+        composeRule.onNodeWithTag("publisher_card_epsilon").assertExists()
+        composeRule.onNodeWithTag("publisher_card_ephesus").assertExists().performClick()
+        assertEquals(com.example.data.model.TurkishPublisher.EPHESUS, selectedPub)
+        composeRule.onNodeWithTag("active_publisher_banner").assertExists()
+    }
+
+    @Test
+    fun halfStarRating_andPdfExporter_workCleanly() {
+        val halfStarBook = sampleUserBook.copy(rating = 5L, ratingHalfSteps = 9L)
+        assertEquals(9, halfStarBook.effectiveHalfSteps)
+        assertEquals(4.5, halfStarBook.effectiveRating, 0.001)
+        assertTrue(halfStarBook.formattedRating == "4,5" || halfStarBook.formattedRating == "4.5")
+
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val pdfFile = com.example.util.BookJournalPdfExporter.exportSingleBookJournalPdf(
+            context = ctx,
+            book = sampleBook,
+            userBook = halfStarBook,
+            quotes = listOf(
+                BookQuote(
+                    id = "q_pdf",
+                    userId = "u1",
+                    bookId = sampleBook.bookId,
+                    bookTitle = sampleBook.title,
+                    bookAuthor = sampleBook.author,
+                    text = "İnsan, kendisini en çok anlayan yerde huzur bulur.",
+                    pageNumber = 42L,
+                )
+            ),
+            pageNotes = emptyList(),
+        ).getOrThrow()
+        assertTrue(pdfFile.exists() && pdfFile.length() > 100L)
+        pdfFile.delete()
+    }
+
+    @Test
+    fun bannedAccountScreen_rendersReasonAndTriggersSignOut() {
+        val banRecord = com.example.data.model.BannedUser(
+            id = "u_target",
+            userId = "u_target",
+            displayName = "Kerem Okur",
+            email = "kerem@example.com",
+            reason = "Spam paylaşım",
+            bannedByUid = "admin_1",
+        )
+        var signedOut = false
+        composeRule.setContent {
+            KitaplikTheme {
+                com.example.ui.components.BannedAccountScreen(
+                    ban = banRecord,
+                    onSignOut = { signedOut = true },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("banned_account_screen").assertExists()
+        composeRule.onNodeWithTag("banned_sign_out_button").assertExists().performClick()
+        assertTrue(signedOut)
+    }
+
+    @Test
+    fun buddyReadDetailScreen_allowsAdminToDeleteAnyMessage() {
+        var deletedNoteId: String? = null
+        val room = com.example.data.model.BuddyRead(
+            id = "br_admin",
+            memberUids = listOf("u1", "u2"),
+            creatorUid = "u1",
+            partnerUid = "u2",
+            creatorName = "Ömer",
+            partnerName = "Kerem",
+            bookId = "OL123W",
+            bookTitle = "Satranç",
+            bookAuthor = "Stefan Zweig",
+            pageCount = 80L,
+            creatorPage = 40L,
+            partnerPage = 40L,
+        )
+        val note = com.example.data.model.BuddyReadNote(
+            id = "n_mod",
+            memberUids = listOf("u1", "u2"),
+            authorUid = "u2",
+            authorName = "Kerem",
+            pageNumber = 15L,
+            text = "Moderasyon testi mesajı",
+        )
+        composeRule.setContent {
+            KitaplikTheme {
+                com.example.ui.screens.BuddyReadDetailScreen(
+                    buddyRead = room,
+                    currentUserId = "admin_1",
+                    notesState = UiState.Success(listOf(note)),
+                    onBack = {},
+                    onUpdateMyPage = {},
+                    onAddNote = { _, _ -> },
+                    onDeleteBuddyRead = {},
+                    isAdmin = true,
+                    onDeleteNote = { deletedNoteId = it },
+                )
+            }
+        }
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("buddy_note_delete_n_mod"))
+        composeRule.onNodeWithTag("buddy_note_delete_n_mod").assertExists().performClick()
+        assertEquals("n_mod", deletedNoteId)
+    }
+
+    @Test
+    fun adminPanelScreen_showsBannedFilterAndBanActionForNonAdminUser() {
+        val targetUser = UserProfile(
+            id = "u_target",
+            userId = "u_target",
+            displayName = "Kerem Okur",
+            email = "kerem@example.com",
+        )
+        var unbanned = false
+        composeRule.setContent {
+            KitaplikTheme {
+                com.example.ui.screens.AdminPanelScreen(
+                    uiState = com.example.ui.viewmodel.AdminUiState(
+                        users = listOf(targetUser),
+                        bannedUsers = mapOf(
+                            "u_target" to com.example.data.model.BannedUser(
+                                id = "u_target",
+                                userId = "u_target",
+                                displayName = "Kerem Okur",
+                                reason = "Kural ihlali",
+                            )
+                        ),
+                        selectedUserProfile = targetUser,
+                        selectedUserDetail = com.example.data.model.AdminUserDetailData(profile = targetUser),
+                    ),
+                    onBack = {},
+                    onRefreshUsers = {},
+                    onSearchQueryChange = {},
+                    onSelectUser = {},
+                    onClearSelectedUser = {},
+                    onRefreshSelectedUser = {},
+                    onOpenBook = {},
+                    onUnbanUser = { unbanned = true },
+                )
+            }
+        }
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("admin_unban_user_button"))
+        composeRule.onNodeWithTag("admin_unban_user_button").assertExists().performClick()
+        assertTrue(unbanned)
+    }
 }
+
+

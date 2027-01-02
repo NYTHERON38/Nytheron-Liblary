@@ -86,16 +86,19 @@ fun BookCoverImage(
     cornerRadius: Dp = 10.dp,
     elevation: Dp = 3.dp,
     showSmallTitleFallback: Boolean = true,
+    localCoverPath: String? = null,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val palette = listOf(
-        Color(0xFF2B2D30) to Color(0xFF191A1C),
-        Color(0xFF934834) to Color(0xFF632D1E),
-        Color(0xFF2B5144) to Color(0xFF1A352C),
+        Color(0xFF0B1C30) to Color(0xFF1B3168),
+        Color(0xFF7D3442) to Color(0xFF4A1B25),
+        Color(0xFF164A41) to Color(0xFF0C2E28),
         Color(0xFF5A4535) to Color(0xFF392B20),
-        Color(0xFF354359) to Color(0xFF202938),
+        Color(0xFF283A5E) to Color(0xFF14213D),
     )
     val pair = palette[abs(title.hashCode()) % palette.size]
+    val localFile = localCoverPath?.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
+    val imageData: Any? = localFile ?: coverUrl?.takeIf { it.isNotBlank() }
 
     Box(
         modifier = modifier
@@ -103,11 +106,11 @@ fun BookCoverImage(
             .clip(shape)
             .background(Brush.verticalGradient(listOf(pair.first, pair.second))),
     ) {
-        if (!coverUrl.isNullOrBlank()) {
+        if (imageData != null) {
             val context = androidx.compose.ui.platform.LocalContext.current
             SubcomposeAsyncImage(
                 model = coil.request.ImageRequest.Builder(context)
-                    .data(coverUrl)
+                    .data(imageData)
                     .crossfade(true)
                     .build(),
                 contentDescription = "$title kapağı",

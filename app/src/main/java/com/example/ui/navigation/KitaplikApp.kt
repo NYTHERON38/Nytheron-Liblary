@@ -1,5 +1,11 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -53,7 +59,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.auth.createCredentialManagerSafely
 import com.example.auth.signOutUser
+import com.example.data.firebase.CommunityRepository
+import com.example.data.firebase.FlagshipClubRepository
 import com.example.data.firebase.LibraryRepository
+import com.example.data.remote.CatalogRepository
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,27 +72,49 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import com.example.data.model.AppThemeMode
 import com.example.data.model.CatalogBook
+import com.example.data.model.ClubProfile
+import com.example.data.model.QuoteThemeKey
 import com.example.data.model.ReadingList
 import com.example.data.model.ReadingStatus
 import com.example.data.model.StreakMilestone
 import com.example.data.model.UiState
+import com.example.data.model.computeMonthlyBingo
+import com.example.data.model.computeReaderDna
 import com.example.data.model.computeReadingStats
+import com.example.data.model.computeStreakShieldStatus
+import com.example.data.model.computeXpAndRank
+import com.example.data.model.generateInviteCode
 import com.example.data.model.isAdminEmail
+import com.example.data.model.isTodayWeekend
 import com.example.data.model.sanitizeBookId
+import com.example.data.preferences.BookshelfStyle
+import com.example.data.preferences.QuoteWidgetSourceMode
+import com.example.data.preferences.QuoteWidgetVisualStyle
 import com.example.data.preferences.ReminderSettings
 import com.example.data.preferences.ThemePreferences
 import com.example.notifications.ReadingReminderScheduler
+import com.example.ui.components.BannedAccountScreen
 import com.example.notifications.StreakWidgetSnapshot
+import com.example.widget.NytheronCurrentBookWidgetProvider
+import com.example.widget.NytheronQuickLogWidgetProvider
+import com.example.widget.NytheronQuoteWidgetProvider
 import com.example.widget.NytheronStreakWidgetProvider
+import com.example.widget.NytheronWeeklyRankWidgetProvider
 import com.example.ui.components.DailyCheckInDialog
+import com.example.ui.components.GlobalLibrarySearchDialog
 import com.example.ui.components.ManualBookDialog
+import com.example.ui.components.OnboardingWizardDialog
+import com.example.ui.components.SendBlindPackDialog
 import com.example.ui.components.StreakMilestoneCelebrationDialog
+import com.example.ui.components.StreakShieldRescueBanner
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.AuthorDetailScreen
 import com.example.ui.screens.BarcodeScannerScreen
 import com.example.ui.screens.BookDetailScreen
+import com.example.ui.screens.BuddyReadDetailScreen
 import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.FriendProfileScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ListsScreen
 import com.example.ui.screens.ProfileScreen
@@ -95,18 +126,24 @@ import com.example.ui.screens.ReadingYearSummaryScreen
 import com.example.ui.screens.SocialClubScreen
 import com.example.ui.screens.VocabularyScreen
 import com.example.ui.screens.WishlistScreen
+import com.example.ui.theme.AppThemePalette
 import com.example.ui.utils.LibraryCsvUtil
 import com.example.ui.utils.NetworkMonitor
 import com.example.ui.utils.StreakShareCardUtil
 import kotlinx.coroutines.launch
 import com.example.ui.viewmodel.AdminViewModel
+import com.example.ui.viewmodel.CommunityViewModel
 import com.example.ui.viewmodel.ExploreViewModel
+import com.example.ui.viewmodel.FlagshipViewModel
 import com.example.ui.viewmodel.LibraryViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 private enum class KitaplikTab(
     val labelTr: String,
@@ -125,6 +162,10 @@ private enum class KitaplikTab(
 fun KitaplikApp(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     onThemeModeChange: (AppThemeMode) -> Unit = {},
+    themePalette: AppThemePalette = AppThemePalette.COBALT_PARCHMENT,
+    onThemePaletteChange: (AppThemePalette) -> Unit = {},
+    pendingShortcutAction: String? = null,
+    onConsumeShortcutAction: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val firebaseAuth = remember(context) {
@@ -208,6 +249,10 @@ fun KitaplikApp(
                 user = user,
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
+                themePalette = themePalette,
+                onThemePaletteChange = onThemePaletteChange,
+                pendingShortcutAction = pendingShortcutAction,
+                onConsumeShortcutAction = onConsumeShortcutAction,
                 onSignedOut = {
                     currentUser = null
                     browseCatalogGuest = false
@@ -406,6 +451,8 @@ private fun PublicCatalogHost(
                                 onToggleLanguageScope = exploreViewModel::toggleLanguageScope,
                                 onSwitchToGlobalSearch = exploreViewModel::switchToGlobalSearch,
                                 onOpenManualAdd = { onRequestSignIn(signInNotice) },
+                                onSelectPublisher = exploreViewModel::selectPublisher,
+                                onClearPublisher = exploreViewModel::clearPublisher,
                             )
                         }
                     }
@@ -420,6 +467,10 @@ private fun AuthenticatedKitaplikHost(
     user: FirebaseUser,
     themeMode: AppThemeMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    themePalette: AppThemePalette = AppThemePalette.COBALT_PARCHMENT,
+    onThemePaletteChange: (AppThemePalette) -> Unit = {},
+    pendingShortcutAction: String? = null,
+    onConsumeShortcutAction: () -> Unit = {},
     onSignedOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -471,6 +522,49 @@ private fun AuthenticatedKitaplikHost(
         },
     )
 
+    val communityViewModel: CommunityViewModel = viewModel(
+        key = "community_${user.uid}",
+        factory = viewModelFactory {
+            initializer {
+                CommunityViewModel(
+                    repository = CommunityRepository(firestoreDb),
+                    currentUserId = user.uid,
+                    fallbackDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: "Okur",
+                )
+            }
+        },
+    )
+
+    val flagshipViewModel: FlagshipViewModel = viewModel(
+        key = "flagship_${user.uid}",
+        factory = viewModelFactory {
+            initializer {
+                FlagshipViewModel(
+                    repository = FlagshipClubRepository(firestoreDb),
+                    catalogRepository = CatalogRepository(),
+                    currentUserId = user.uid,
+                    fallbackDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: "Okur",
+                )
+            }
+        },
+    )
+
+    val isAdmin = remember(user.email) { isAdminEmail(user.email) }
+    val myBanRecord by libraryViewModel.myBanState.collectAsStateWithLifecycle()
+    if (myBanRecord != null && !isAdmin) {
+        BannedAccountScreen(
+            ban = myBanRecord!!,
+            onSignOut = {
+                signOutUser(
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onSignOutComplete = onSignedOut,
+                )
+            },
+        )
+        return
+    }
+
     val isOnline by remember(context) { NetworkMonitor.observeOnlineState(context) }
         .collectAsStateWithLifecycle(initialValue = true)
     val exploreState by exploreViewModel.uiState.collectAsStateWithLifecycle()
@@ -487,41 +581,138 @@ private fun AuthenticatedKitaplikHost(
     val clubProfilesState by libraryViewModel.clubProfilesState.collectAsStateWithLifecycle()
     val clubActivitiesState by libraryViewModel.clubActivitiesState.collectAsStateWithLifecycle()
     val bookRecommendationsState by libraryViewModel.bookRecommendationsState.collectAsStateWithLifecycle()
+    val friendshipsState by communityViewModel.friendshipsState.collectAsStateWithLifecycle()
+    val friendsState by communityViewModel.friendsState.collectAsStateWithLifecycle()
+    val buddyReadsState by communityViewModel.buddyReadsState.collectAsStateWithLifecycle()
+    val duelsState by communityViewModel.duelsState.collectAsStateWithLifecycle()
+    val spotlightState by communityViewModel.spotlightState.collectAsStateWithLifecycle()
+    val activeBuddyNotesState by communityViewModel.activeBuddyNotesState.collectAsStateWithLifecycle()
+    val pollsState by flagshipViewModel.pollsState.collectAsStateWithLifecycle()
+    val marathonsState by flagshipViewModel.marathonsState.collectAsStateWithLifecycle()
+    val blindPacksState by flagshipViewModel.blindPacksState.collectAsStateWithLifecycle()
+    val clubQuotesState by flagshipViewModel.clubQuotesState.collectAsStateWithLifecycle()
+    val discussionsState by flagshipViewModel.discussionsState.collectAsStateWithLifecycle()
+    val activeDiscussionReplies by flagshipViewModel.activeDiscussionReplies.collectAsStateWithLifecycle()
+    val isRecoveringCovers by flagshipViewModel.isRecoveringCovers.collectAsStateWithLifecycle()
 
     val themePrefs = remember(context) { ThemePreferences(context) }
     val reminderSettings by themePrefs.reminderSettings.collectAsStateWithLifecycle(initialValue = ReminderSettings())
     val lastCelebratedMilestone by themePrefs.lastCelebratedMilestone.collectAsStateWithLifecycle(initialValue = 0)
+    val onboardingCompletedLocal by themePrefs.onboardingCompletedLocal.collectAsStateWithLifecycle(initialValue = true)
+    val isBookshelfView by themePrefs.bookshelfViewMode.collectAsStateWithLifecycle(initialValue = false)
+    val bookshelfStyle by themePrefs.bookshelfStyle.collectAsStateWithLifecycle(initialValue = BookshelfStyle.OAK_WOOD)
+    val quoteWidgetSourceMode by themePrefs.quoteWidgetSourceMode.collectAsStateWithLifecycle(initialValue = QuoteWidgetSourceMode.MIXED)
+    val quoteWidgetVisualStyle by themePrefs.quoteWidgetVisualStyle.collectAsStateWithLifecycle(initialValue = QuoteWidgetVisualStyle.MIDNIGHT_COBALT)
 
     LaunchedEffect(libraryViewModel) {
         libraryViewModel.messages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
     }
+    LaunchedEffect(communityViewModel) {
+        communityViewModel.messages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(flagshipViewModel) {
+        flagshipViewModel.messages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
+    val currentProfile = (profileState as? UiState.Success)?.data
     val userBooksList = (booksState as? UiState.Success)?.data.orEmpty()
     val userBooksMap = remember(userBooksList) {
         userBooksList.associateBy { it.bookId.ifBlank { it.id } }
     }
     val readingLists = (listsState as? UiState.Success)?.data.orEmpty()
-    val quotesCount = (quotesState as? UiState.Success)?.data?.size ?: 0
-    val vocabCount = (vocabularyState as? UiState.Success)?.data?.size ?: 0
-    val wishlistCount = (wishlistState as? UiState.Success)?.data?.count { !it.purchased } ?: 0
+    val quotesList = (quotesState as? UiState.Success)?.data.orEmpty()
+    val quotesCount = quotesList.size
+    val vocabList = (vocabularyState as? UiState.Success)?.data.orEmpty()
+    val vocabCount = vocabList.size
+    val wishlistItems = (wishlistState as? UiState.Success)?.data.orEmpty()
+    val wishlistCount = wishlistItems.count { !it.purchased }
     val sessionsList = (sessionsState as? UiState.Success)?.data.orEmpty()
     val allPageNotes = (readingNotesState as? UiState.Success)?.data.orEmpty()
     val clubProfiles = (clubProfilesState as? UiState.Success)?.data.orEmpty()
-    val dailyPageGoal = ((profileState as? UiState.Success)?.data?.dailyPageGoal ?: 25L).toInt().coerceIn(1, 1000)
-    val dailyMinuteGoal = ((profileState as? UiState.Success)?.data?.dailyMinuteGoal ?: 20L).toInt().coerceIn(1, 600)
-    val readingStats = remember(sessionsList, userBooksList, dailyPageGoal, dailyMinuteGoal) {
-        computeReadingStats(sessionsList, userBooksList, dailyPageGoal, dailyMinuteGoal)
+    val friendshipsList = (friendshipsState as? UiState.Success)?.data.orEmpty()
+    val friendsList = (friendsState as? UiState.Success)?.data.orEmpty()
+    val incomingFriendRequests = remember(friendshipsList, user.uid) {
+        friendshipsList.filter { it.isIncomingFor(user.uid) }
     }
-    val readerDisplayName = (profileState as? UiState.Success)?.data?.displayName
+    val outgoingFriendRequests = remember(friendshipsList, user.uid) {
+        friendshipsList.filter { it.isOutgoingFor(user.uid) }
+    }
+    val acceptedFriendUids = remember(friendsList) {
+        friendsList.map { it.friendUid }.toSet()
+    }
+    val friendClubProfiles = remember(clubProfiles, acceptedFriendUids) {
+        clubProfiles.filter { it.userId in acceptedFriendUids }
+    }
+    val buddyReadsList = (buddyReadsState as? UiState.Success)?.data.orEmpty()
+    val duelsList = (duelsState as? UiState.Success)?.data.orEmpty()
+    val currentSpotlight = (spotlightState as? UiState.Success)?.data
+    val pollsList = (pollsState as? UiState.Success)?.data.orEmpty()
+    val marathonsList = (marathonsState as? UiState.Success)?.data.orEmpty()
+    val blindPacksList = (blindPacksState as? UiState.Success)?.data.orEmpty()
+    val clubQuotesList = (clubQuotesState as? UiState.Success)?.data.orEmpty()
+    val friendScopedClubQuotes = remember(clubQuotesList, acceptedFriendUids, user.uid) {
+        clubQuotesList.filter { it.userId in acceptedFriendUids || it.userId == user.uid || it.isOfficialCurated }
+    }
+    val discussionsList = (discussionsState as? UiState.Success)?.data.orEmpty()
+    val baseDailyPageGoal = (currentProfile?.dailyPageGoal ?: 25L).toInt().coerceIn(1, 1000)
+    val baseDailyMinuteGoal = (currentProfile?.dailyMinuteGoal ?: 20L).toInt().coerceIn(1, 600)
+    val dailyPageGoal = if (isTodayWeekend() && (currentProfile?.weekendPageGoal ?: 0L) > 0L) {
+        currentProfile!!.weekendPageGoal!!.toInt().coerceIn(1, 1000)
+    } else {
+        baseDailyPageGoal
+    }
+    val dailyMinuteGoal = if (isTodayWeekend() && (currentProfile?.weekendMinuteGoal ?: 0L) > 0L) {
+        currentProfile!!.weekendMinuteGoal!!.toInt().coerceIn(1, 600)
+    } else {
+        baseDailyMinuteGoal
+    }
+
+    val streakShieldStatus = remember(currentProfile, sessionsList, dailyPageGoal, dailyMinuteGoal) {
+        computeStreakShieldStatus(
+            profile = currentProfile,
+            sessions = sessionsList,
+            dailyPageGoal = dailyPageGoal,
+            dailyMinuteGoal = dailyMinuteGoal,
+        )
+    }
+    val readingStats = remember(sessionsList, userBooksList, dailyPageGoal, dailyMinuteGoal, streakShieldStatus.shieldedDates) {
+        computeReadingStats(
+            sessions = sessionsList,
+            books = userBooksList,
+            dailyPageGoal = dailyPageGoal,
+            dailyMinuteGoal = dailyMinuteGoal,
+            shieldedDates = streakShieldStatus.shieldedDates,
+        )
+    }
+    val readerDna = remember(userBooksList) { computeReaderDna(userBooksList) }
+    val monthlyBingo = remember(userBooksList, sessionsList, quotesList, readingStats) {
+        computeMonthlyBingo(userBooksList, sessionsList, quotesList, readingStats)
+    }
+    val myInviteCode = remember(user.uid) { generateInviteCode(user.uid) }
+    val myDuelWins = remember(duelsList, user.uid) {
+        duelsList.count { it.status == "completed" && it.winnerUid == user.uid }
+    }
+    val recentFinishedTitles = remember(userBooksList) {
+        userBooksList
+            .filter { it.readingStatus == ReadingStatus.READ }
+            .sortedByDescending { it.finishedDate ?: "" }
+            .map { it.title }
+            .take(4)
+    }
+    val readerDisplayName = currentProfile?.displayName
         ?.takeIf { it.isNotBlank() }
         ?: user.displayName?.takeIf { it.isNotBlank() }
         ?: "Okur"
 
     var celebrationMilestone by remember { mutableStateOf<Pair<StreakMilestone, Boolean>?>(null) }
 
-    // Sync public zero-PII Reading Club profile whenever streak, pages, goals, or name update
+    // Sync public zero-PII Reading Club profile whenever streak, pages, DNA, duels, or goals update
     LaunchedEffect(
         readerDisplayName,
         readingStats.currentStreak,
@@ -532,6 +723,11 @@ private fun AuthenticatedKitaplikHost(
         readingStats.totalSessionPages,
         dailyPageGoal,
         dailyMinuteGoal,
+        myInviteCode,
+        readerDna.personaTitleTr,
+        myDuelWins,
+        monthlyBingo.completedCellsCount,
+        recentFinishedTitles,
         booksState is UiState.Success,
         sessionsState is UiState.Success,
     ) {
@@ -540,11 +736,115 @@ private fun AuthenticatedKitaplikHost(
                 stats = readingStats,
                 dailyPageGoal = dailyPageGoal,
                 dailyMinuteGoal = dailyMinuteGoal,
+                inviteCode = myInviteCode,
+                readerPersona = readerDna.personaTitleTr,
+                topMoods = readerDna.entries.take(4).map { it.mood.key },
+                recentFinishedTitles = recentFinishedTitles,
+                duelWins = myDuelWins,
+                bingoCompletedCount = monthlyBingo.completedCellsCount,
             )
         }
     }
 
-    // Persist live streak snapshot & refresh Home Screen Widget whenever reading stats update
+    // Auto-sync active 7-day reading duels whenever sessions or duels change
+    LaunchedEffect(duelsList, sessionsList) {
+        if (duelsList.isNotEmpty()) {
+            communityViewModel.syncActiveDuelsWithSessions(duelsList, sessionsList)
+        }
+    }
+
+    // Auto-sync active club reading marathons
+    LaunchedEffect(marathonsList, sessionsList, readerDisplayName) {
+        if (marathonsList.isNotEmpty()) {
+            flagshipViewModel.syncActiveMarathons(marathonsList, sessionsList, readerDisplayName)
+        }
+    }
+
+    // Observe replies for the latest open weekly club discussion
+    val latestDiscussionId = remember(discussionsList) {
+        discussionsList.firstOrNull { it.status == "open" }?.id ?: discussionsList.firstOrNull()?.id
+    }
+    LaunchedEffect(latestDiscussionId) {
+        if (!latestDiscussionId.isNullOrBlank()) {
+            flagshipViewModel.observeDiscussionReplies(latestDiscussionId)
+        }
+    }
+
+    val xpSummary = remember(
+        userBooksList,
+        sessionsList,
+        quotesCount,
+        myDuelWins,
+        monthlyBingo.completedCellsCount,
+        readingStats.longestStreak,
+    ) {
+        computeXpAndRank(
+            books = userBooksList,
+            sessions = sessionsList,
+            quotesCount = quotesCount,
+            duelWins = myDuelWins,
+            bingoCompletedCells = monthlyBingo.completedCellsCount,
+            longestStreak = readingStats.longestStreak,
+        )
+    }
+
+    // Sync endless Quote of the Day Home Screen Widget (Personal + Friends + Official Curated + 156 Shuffled Classics)
+    LaunchedEffect(quotesList, friendScopedClubQuotes, user.uid, quoteWidgetSourceMode, quoteWidgetVisualStyle) {
+        NytheronQuoteWidgetProvider.saveQuotesSnapshot(
+            context = context,
+            quotes = quotesList,
+            clubQuotes = friendScopedClubQuotes,
+            userSeed = user.uid,
+            sourceMode = quoteWidgetSourceMode,
+            visualStyle = quoteWidgetVisualStyle,
+        )
+        NytheronQuoteWidgetProvider.updateAllWidgets(context)
+    }
+
+    // Sync Current Active Book Widget
+    LaunchedEffect(userBooksList) {
+        val activeBook = userBooksList.firstOrNull { it.readingStatus == ReadingStatus.READING }
+        if (activeBook != null) {
+            NytheronCurrentBookWidgetProvider.saveSnapshot(
+                context = context,
+                title = activeBook.title,
+                author = activeBook.author,
+                currentPage = activeBook.currentPage.toInt(),
+                totalPages = (activeBook.pageCount ?: 0L).toInt(),
+            )
+        } else {
+            NytheronCurrentBookWidgetProvider.saveSnapshot(context, "", "", 0, 0)
+        }
+        NytheronCurrentBookWidgetProvider.updateAllWidgets(context)
+    }
+
+    // Sync Weekly Momentum & XP Rank Widget
+    LaunchedEffect(
+        xpSummary.rank.titleTr,
+        xpSummary.totalXp,
+        readingStats.monthlyPages,
+        readingStats.yearlyBooks,
+        readingStats.dailyActivityMap,
+    ) {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        val last7Active = (6 downTo 0).map { offset ->
+            val dayCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -offset) }
+            val iso = isoFmt.format(dayCal.time)
+            (readingStats.dailyActivityMap[iso]?.first ?: 0) > 0 || (readingStats.dailyActivityMap[iso]?.second ?: 0) > 0
+        }
+        NytheronWeeklyRankWidgetProvider.saveSnapshot(
+            context = context,
+            rankTitle = xpSummary.rank.titleTr,
+            totalXp = xpSummary.totalXp,
+            monthlyPages = readingStats.monthlyPages,
+            yearlyBooks = readingStats.yearlyBooks,
+            last7DaysActive = last7Active,
+        )
+        NytheronWeeklyRankWidgetProvider.updateAllWidgets(context)
+    }
+
+    // Persist live streak snapshot & refresh Streak + Quick Log Widgets
     LaunchedEffect(
         readingStats.currentStreak,
         readingStats.longestStreak,
@@ -571,6 +871,12 @@ private fun AuthenticatedKitaplikHost(
             ),
         )
         NytheronStreakWidgetProvider.updateAllWidgets(context)
+        NytheronQuickLogWidgetProvider.saveSnapshot(
+            context = context,
+            todayPages = readingStats.todayPages,
+            dailyGoalPages = dailyPageGoal,
+        )
+        NytheronQuickLogWidgetProvider.updateAllWidgets(context)
     }
 
     // Automatically celebrate newly reached milestone (10, 50, 100, 200..1000 days -> LEGENDARY)
@@ -586,11 +892,12 @@ private fun AuthenticatedKitaplikHost(
         }
     }
 
-    val isAdmin = remember(user.email) { isAdminEmail(user.email) }
     var currentTab by remember { mutableStateOf(KitaplikTab.EXPLORE) }
     var selectedBook by remember { mutableStateOf<CatalogBook?>(null) }
     var selectedAuthor by remember { mutableStateOf<String?>(null) }
     var selectedListId by remember { mutableStateOf<String?>(null) }
+    var selectedFriendProfile by remember { mutableStateOf<ClubProfile?>(null) }
+    var selectedBuddyReadId by remember { mutableStateOf<String?>(null) }
     var showScanner by remember { mutableStateOf(false) }
     var scannerError by remember { mutableStateOf<String?>(null) }
     var showQuotes by remember { mutableStateOf(false) }
@@ -603,8 +910,54 @@ private fun AuthenticatedKitaplikHost(
     var showManualBookDialog by remember { mutableStateOf(false) }
     var manualBookInitialTitle by remember { mutableStateOf("") }
     var timerBook by remember { mutableStateOf<CatalogBook?>(null) }
+    var onboardingDismissedThisSession by remember { mutableStateOf(false) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
+    var blindPackTargetBook by remember { mutableStateOf<CatalogBook?>(null) }
+    var blindPackTargetRecipient by remember { mutableStateOf<ClubProfile?>(null) }
+
     val selectedList: ReadingList? = selectedListId?.let { id -> readingLists.firstOrNull { it.id == id } }
+    val selectedBuddyRead = selectedBuddyReadId?.let { id -> buddyReadsList.firstOrNull { it.id == id } }
+
+    // Handle App Shortcuts & Quick Log Widget deep-links
+    LaunchedEffect(pendingShortcutAction, userBooksList) {
+        when (pendingShortcutAction) {
+            "daily_checkin" -> {
+                showDailyCheckIn = true
+                onConsumeShortcutAction()
+            }
+            "timer" -> {
+                val active = userBooksList.firstOrNull { it.readingStatus == ReadingStatus.READING }
+                    ?: userBooksList.firstOrNull()
+                if (active != null) {
+                    timerBook = active.toCatalogBook()
+                } else {
+                    currentTab = KitaplikTab.LIBRARY
+                }
+                onConsumeShortcutAction()
+            }
+            "scanner" -> {
+                scannerError = null
+                showScanner = true
+                onConsumeShortcutAction()
+            }
+            "quotes" -> {
+                showQuotes = true
+                onConsumeShortcutAction()
+            }
+        }
+    }
+
+    LaunchedEffect(selectedBuddyReadId) {
+        val id = selectedBuddyReadId
+        if (id != null) {
+            communityViewModel.observeBuddyNotes(id)
+        } else {
+            communityViewModel.clearActiveBuddyNotes()
+        }
+    }
+
     val isOverlayOpen = selectedBook != null || selectedAuthor != null || selectedList != null ||
+        selectedFriendProfile != null || selectedBuddyRead != null ||
         showScanner || showQuotes || showVocabulary || showWishlist || showAnnualSummary ||
         showReadingAnalytics || (showAdminPanel && isAdmin) || timerBook != null
 
@@ -690,10 +1043,20 @@ private fun AuthenticatedKitaplikHost(
                     if (!isOnline) {
                         OfflineStatusBanner()
                     }
+                    if (!isOverlayOpen && currentTab == KitaplikTab.EXPLORE && streakShieldStatus.canRescueNow) {
+                        StreakShieldRescueBanner(
+                            status = streakShieldStatus,
+                            onUseShield = { missedDate ->
+                                communityViewModel.useManualStreakShield(missedDate, currentProfile)
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         val activeTimerBook = timerBook
                         val activeSelectedBook = selectedBook
                         val activeAuthor = selectedAuthor
+                        val activeFriendProfile = selectedFriendProfile
                         when {
                             activeTimerBook != null -> {
                                 ReadingTimerScreen(
@@ -747,6 +1110,31 @@ private fun AuthenticatedKitaplikHost(
                                     },
                                     onNotify = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                    readerName = readerDisplayName,
+                                    userSeed = user.uid,
+                                    onToggleFavorite = flagshipViewModel::toggleQuoteFavorite,
+                                    onSaveStudio = flagshipViewModel::updateQuoteStudio,
+                                    onShareToClub = { q ->
+                                        flagshipViewModel.shareQuoteToClub(
+                                            myName = readerDisplayName,
+                                            bookId = q.bookId,
+                                            bookTitle = q.bookTitle,
+                                            bookAuthor = q.bookAuthor,
+                                            text = q.text,
+                                            themeKey = q.themeKey,
+                                            highlightText = q.highlightText,
+                                            highlightColorKey = q.highlightColorKey,
+                                        )
+                                    },
+                                    onSaveClassicToMine = { classic ->
+                                        val book = CatalogBook(
+                                            bookId = sanitizeBookId("classic_${classic.bookTitle}_${classic.bookAuthor}"),
+                                            workKey = "/works/${sanitizeBookId(classic.bookTitle)}",
+                                            title = classic.bookTitle,
+                                            author = classic.bookAuthor,
+                                        )
+                                        libraryViewModel.addQuote(book, classic.text, null, QuoteThemeKey.NIGHT)
                                     },
                                 )
                             }
@@ -818,10 +1206,148 @@ private fun AuthenticatedKitaplikHost(
                                     onUpdateDailyGoals = libraryViewModel::updateDailyGoals,
                                     onOpenDailyCheckIn = { showDailyCheckIn = true },
                                     onPreviewMilestone = { milestone ->
-                                        val isPreview = readingStats.currentStreak < milestone.days
-                                        celebrationMilestone = milestone to isPreview
+                                        val unlocked = readingStats.currentStreak >= milestone.days ||
+                                            readingStats.longestStreak >= milestone.days
+                                        if (unlocked || isAdmin) {
+                                            celebrationMilestone = milestone to !unlocked
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    if (milestone.isFinalLegendary) {
+                                                        "LEGENDARY son zirve animasyonu 1000 günlük seriyi tamamladığında açılır!"
+                                                    } else {
+                                                        "Bu özel animasyon ${milestone.days} gün seriye ulaştığında açılır!"
+                                                    }
+                                                )
+                                            }
+                                        }
                                     },
+                                    canPreviewLockedMilestones = isAdmin,
+                                    onNotify = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                    sessions = sessionsList,
+                                    quotes = quotesList,
+                                    streakShieldStatus = streakShieldStatus,
+                                    onUseStreakShield = { missedDate ->
+                                        communityViewModel.useManualStreakShield(missedDate, currentProfile)
+                                    },
+                                    onOpenBook = { book ->
+                                        showReadingAnalytics = false
+                                        selectedBook = book
+                                    },
+                                    wishlist = wishlistItems,
+                                    weekendPageGoal = currentProfile?.weekendPageGoal?.toInt(),
+                                    weekendMinuteGoal = currentProfile?.weekendMinuteGoal?.toInt(),
+                                    onUpdateWeekendGoals = flagshipViewModel::updateWeekendGoals,
+                                    pinnedTrophyId = currentProfile?.pinnedTrophyId,
+                                    onPinTrophy = flagshipViewModel::pinTrophy,
+                                    duelWinsCount = myDuelWins,
                                     onBack = { showReadingAnalytics = false },
+                                )
+                            }
+
+                            selectedBuddyRead != null -> {
+                                BuddyReadDetailScreen(
+                                    buddyRead = selectedBuddyRead,
+                                    currentUserId = user.uid,
+                                    notesState = activeBuddyNotesState,
+                                    onBack = { selectedBuddyReadId = null },
+                                    onUpdateMyPage = { page ->
+                                        communityViewModel.updateBuddyReadPage(selectedBuddyRead, page)
+                                    },
+                                    onAddNote = { page, text ->
+                                        communityViewModel.postBuddyReadNote(
+                                            buddyRead = selectedBuddyRead,
+                                            authorName = readerDisplayName,
+                                            pageNumber = page,
+                                            text = text,
+                                        )
+                                    },
+                                    onDeleteBuddyRead = {
+                                        communityViewModel.deleteBuddyRead(selectedBuddyRead.id)
+                                        selectedBuddyReadId = null
+                                    },
+                                    isAdmin = isAdmin,
+                                    onDeleteNote = { noteId ->
+                                        communityViewModel.deleteBuddyReadNote(selectedBuddyRead.id, noteId)
+                                    },
+                                )
+                            }
+
+                            activeFriendProfile != null -> {
+                                val isAlreadyFriend = friendsList.any { it.friendUid == activeFriendProfile.userId }
+                                FriendProfileScreen(
+                                    profile = activeFriendProfile,
+                                    currentUserId = user.uid,
+                                    isFriend = isAlreadyFriend,
+                                    myBooks = userBooksList,
+                                    onBack = { selectedFriendProfile = null },
+                                    onToggleFriend = {
+                                        if (isAlreadyFriend) {
+                                            communityViewModel.removeFriend(
+                                                activeFriendProfile.userId,
+                                                activeFriendProfile.displayName,
+                                            )
+                                            selectedFriendProfile = null
+                                        } else {
+                                            val code = activeFriendProfile.inviteCode
+                                                ?: generateInviteCode(activeFriendProfile.userId)
+                                            communityViewModel.sendFriendRequestByCode(
+                                                rawCode = code,
+                                                myDisplayName = readerDisplayName,
+                                                myInviteCode = myInviteCode,
+                                                myPhotoUrl = currentProfile?.photoUrl ?: user.photoUrl?.toString(),
+                                                cachedClubProfiles = clubProfiles,
+                                            )
+                                        }
+                                    },
+                                    onStartDuel = {
+                                        communityViewModel.startReadingDuel(
+                                            myName = readerDisplayName,
+                                            opponentUid = activeFriendProfile.userId,
+                                            opponentName = activeFriendProfile.displayName,
+                                        )
+                                    },
+                                    onStartBuddyRead = { book ->
+                                        val initialPage = userBooksMap[book.bookId]?.currentPage?.toInt() ?: 0
+                                        communityViewModel.startBuddyRead(
+                                            myName = readerDisplayName,
+                                            partnerUid = activeFriendProfile.userId,
+                                            partnerName = activeFriendProfile.displayName,
+                                            book = book,
+                                            initialPage = initialPage,
+                                            onCreated = { newId ->
+                                                selectedFriendProfile = null
+                                                selectedBuddyReadId = newId
+                                            },
+                                        )
+                                    },
+                                    onInspectUnlockedMilestone = { milestone ->
+                                        val myUnlocked = readingStats.currentStreak >= milestone.days ||
+                                            readingStats.longestStreak >= milestone.days
+                                        if (myUnlocked || isAdmin) {
+                                            celebrationMilestone = milestone to !myUnlocked
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    "Bu rozeti ${milestone.days} gün seriye ulaştığında kendi animasyonuyla açabilirsin!"
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onOpenSendBlindPack = {
+                                        val suggested = userBooksList.firstOrNull { it.readingStatus == ReadingStatus.READ }
+                                            ?: userBooksList.firstOrNull()
+                                        if (suggested != null) {
+                                            blindPackTargetRecipient = activeFriendProfile
+                                            blindPackTargetBook = suggested.toCatalogBook()
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Kör kitap paketi göndermek için önce kitaplığına bir kitap ekle!")
+                                            }
+                                        }
+                                    },
                                 )
                             }
 
@@ -919,7 +1445,7 @@ private fun AuthenticatedKitaplikHost(
                                             storeNote = storeNote,
                                         )
                                     },
-                                    clubMembers = clubProfiles,
+                                    clubMembers = friendClubProfiles,
                                     onChangeCover = { newUrl ->
                                         libraryViewModel.updateBookCover(activeSelectedBook, newUrl)
                                         selectedBook = activeSelectedBook.copy(coverUrl = newUrl, thumbnailUrl = newUrl)
@@ -931,6 +1457,56 @@ private fun AuthenticatedKitaplikHost(
                                             book = activeSelectedBook,
                                             message = message,
                                         )
+                                    },
+                                    onUpdateMoodTags = { moods ->
+                                        communityViewModel.updateBookMoodTags(activeSelectedBook.bookId, moods)
+                                    },
+                                    onStartBuddyRead = { partnerUid, partnerName ->
+                                        val curPage = (userBooksMap[cleanBookId] ?: userBooksMap[activeSelectedBook.bookId])
+                                            ?.currentPage?.toInt() ?: 0
+                                        communityViewModel.startBuddyRead(
+                                            myName = readerDisplayName,
+                                            partnerUid = partnerUid,
+                                            partnerName = partnerName,
+                                            book = activeSelectedBook,
+                                            initialPage = curPage,
+                                            onCreated = { newId ->
+                                                selectedBook = null
+                                                selectedBuddyReadId = newId
+                                            },
+                                        )
+                                    },
+                                    isRecoveringCover = isRecoveringCovers,
+                                    onAutoRecoverCover = {
+                                        val ub = userBooksMap[cleanBookId] ?: userBooksMap[activeSelectedBook.bookId]
+                                        if (ub != null) {
+                                            flagshipViewModel.recoverSingleBookCover(ub)
+                                        }
+                                    },
+                                    onSaveCustomLocalCover = { localPath ->
+                                        flagshipViewModel.saveCustomLocalCover(activeSelectedBook.bookId, localPath)
+                                    },
+                                    onUpdateBookPrice = { price ->
+                                        flagshipViewModel.updateBookPrice(activeSelectedBook.bookId, price)
+                                    },
+                                    onSaveBookCharacters = { entries ->
+                                        flagshipViewModel.saveBookCharacters(activeSelectedBook.bookId, entries)
+                                    },
+                                    onOpenSendBlindPack = {
+                                        blindPackTargetRecipient = null
+                                        blindPackTargetBook = activeSelectedBook
+                                    },
+                                    onSetHalfStarRating = { halfSteps ->
+                                        libraryViewModel.setBookHalfStarRating(activeSelectedBook, halfSteps)
+                                    },
+                                    bookQuotes = remember(quotesList, cleanBookId, activeSelectedBook.bookId) {
+                                        quotesList.filter { q ->
+                                            q.bookId == cleanBookId || q.bookId == activeSelectedBook.bookId
+                                        }
+                                    },
+                                    isAdmin = isAdmin,
+                                    onNotify = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
                                     },
                                 )
                             }
@@ -945,6 +1521,11 @@ private fun AuthenticatedKitaplikHost(
                                     },
                                 )
                                 val adminState by adminViewModel.uiState.collectAsStateWithLifecycle()
+                                LaunchedEffect(adminViewModel) {
+                                    adminViewModel.messages.collect { msg ->
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                }
                                 AdminPanelScreen(
                                     uiState = adminState,
                                     onBack = { showAdminPanel = false },
@@ -956,6 +1537,37 @@ private fun AuthenticatedKitaplikHost(
                                     onOpenBook = { book ->
                                         selectedBook = book
                                     },
+                                    currentSpotlight = currentSpotlight,
+                                    onPublishSpotlight = { title, author, coverUrl, annTitle, annBody, goal ->
+                                        val monthLabel = SimpleDateFormat("MMMM yyyy", Locale.forLanguageTag("tr-TR"))
+                                            .format(Calendar.getInstance().time)
+                                            .replaceFirstChar { it.uppercase(Locale.forLanguageTag("tr-TR")) }
+                                        communityViewModel.publishClubSpotlight(
+                                            bookId = sanitizeBookId("spotlight_$title"),
+                                            bookTitle = title,
+                                            bookAuthor = author,
+                                            coverUrl = coverUrl,
+                                            announcementTitle = annTitle,
+                                            announcementBody = annBody,
+                                            clubMonthlyPageGoal = goal,
+                                            monthLabel = monthLabel,
+                                        )
+                                    },
+                                    onCreatePoll = flagshipViewModel::createPoll,
+                                    onCreateDiscussion = flagshipViewModel::createDiscussion,
+                                    onPublishOfficialQuote = { text, bookTitle, bookAuthor ->
+                                        flagshipViewModel.shareQuoteToClub(
+                                            myName = readerDisplayName,
+                                            bookId = sanitizeBookId("official_$bookTitle"),
+                                            bookTitle = bookTitle,
+                                            bookAuthor = bookAuthor,
+                                            text = text,
+                                            themeKey = QuoteThemeKey.NIGHT.key,
+                                            isOfficialCurated = true,
+                                        )
+                                    },
+                                    onBanUser = adminViewModel::banUser,
+                                    onUnbanUser = adminViewModel::unbanUser,
                                 )
                             }
 
@@ -973,7 +1585,15 @@ private fun AuthenticatedKitaplikHost(
                                 )
                             }
 
-                            else -> when (currentTab) {
+                            else -> AnimatedContent(
+                                targetState = currentTab,
+                                transitionSpec = {
+                                    (fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.985f, animationSpec = tween(220)))
+                                        .togetherWith(fadeOut(animationSpec = tween(140)))
+                                },
+                                label = "main_tab_transition",
+                            ) { animatedTab ->
+                                when (animatedTab) {
                                 KitaplikTab.EXPLORE -> ExploreScreen(
                                     uiState = exploreState,
                                     userBooksMap = userBooksMap,
@@ -1004,6 +1624,8 @@ private fun AuthenticatedKitaplikHost(
                                         manualBookInitialTitle = prefill
                                         showManualBookDialog = true
                                     },
+                                    onSelectPublisher = exploreViewModel::selectPublisher,
+                                    onClearPublisher = exploreViewModel::clearPublisher,
                                 )
 
                                 KitaplikTab.LIBRARY -> LibraryScreen(
@@ -1027,6 +1649,44 @@ private fun AuthenticatedKitaplikHost(
                                     dailyMinuteGoal = dailyMinuteGoal,
                                     onOpenDailyCheckIn = { showDailyCheckIn = true },
                                     onOpenAnalytics = { showReadingAnalytics = true },
+                                    streakShieldStatus = streakShieldStatus,
+                                    onUseStreakShield = { missedDate ->
+                                        communityViewModel.useManualStreakShield(missedDate, currentProfile)
+                                    },
+                                    isBookshelfView = isBookshelfView,
+                                    onToggleBookshelfView = { enabled ->
+                                        scope.launch { themePrefs.setBookshelfViewMode(enabled) }
+                                    },
+                                    onStartReadingBook = { book ->
+                                        libraryViewModel.setBookStatus(book, ReadingStatus.READING)
+                                        selectedBook = book
+                                    },
+                                    bookshelfStyle = bookshelfStyle,
+                                    onChangeBookshelfStyle = { style ->
+                                        scope.launch { themePrefs.setBookshelfStyle(style) }
+                                    },
+                                    isRecoveringCovers = isRecoveringCovers,
+                                    onRecoverMissingCovers = {
+                                        flagshipViewModel.recoverMissingCoversForBooks(userBooksList)
+                                    },
+                                    onQuickAddPages = { ub, delta ->
+                                        val total = ub.pageCount?.toInt()?.takeIf { it > 0 }
+                                        val nextPage = (ub.currentPage.toInt() + delta).let { p ->
+                                            if (total != null) p.coerceAtMost(total) else p
+                                        }
+                                        libraryViewModel.updateProgress(ub.bookId.ifBlank { ub.id }, nextPage, total)
+                                        libraryViewModel.logDailyCheckIn(
+                                            bookId = ub.bookId.ifBlank { ub.id },
+                                            bookTitle = ub.title,
+                                            pagesRead = delta,
+                                            minutesRead = (delta * 2).coerceIn(5, 90),
+                                        )
+                                    },
+                                    onOpenGlobalSearch = { showGlobalSearch = true },
+                                    readingLists = readingLists,
+                                    onCreateReadingList = { name, desc, color ->
+                                        libraryViewModel.createList(name, desc, color)
+                                    },
                                 )
 
                                 KitaplikTab.CLUB -> SocialClubScreen(
@@ -1042,9 +1702,90 @@ private fun AuthenticatedKitaplikHost(
                                     onOpenDailyCheckIn = { showDailyCheckIn = true },
                                     onOpenStreakAnalytics = { showReadingAnalytics = true },
                                     onPreviewMilestone = { milestone ->
-                                        val isPreview = readingStats.currentStreak < milestone.days
-                                        celebrationMilestone = milestone to isPreview
+                                        val unlocked = readingStats.currentStreak >= milestone.days ||
+                                            readingStats.longestStreak >= milestone.days
+                                        if (unlocked || isAdmin) {
+                                            celebrationMilestone = milestone to !unlocked
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    "Bu rozet ${milestone.days} gün seriye ulaştığında senin için de açılır!"
+                                                )
+                                            }
+                                        }
                                     },
+                                    myInviteCode = myInviteCode,
+                                    friends = friendsList,
+                                    incomingFriendRequests = incomingFriendRequests,
+                                    outgoingFriendRequests = outgoingFriendRequests,
+                                    buddyReads = buddyReadsList,
+                                    duels = duelsList,
+                                    spotlight = currentSpotlight,
+                                    onAddFriendByCode = { code ->
+                                        communityViewModel.sendFriendRequestByCode(
+                                            rawCode = code,
+                                            myDisplayName = readerDisplayName,
+                                            myInviteCode = myInviteCode,
+                                            myPhotoUrl = currentProfile?.photoUrl ?: user.photoUrl?.toString(),
+                                            cachedClubProfiles = clubProfiles,
+                                        )
+                                    },
+                                    onAcceptFriendRequest = communityViewModel::acceptFriendRequest,
+                                    onDeclineOrCancelFriendRequest = communityViewModel::declineOrCancelFriendRequest,
+                                    onInviteCodeCopied = {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Davet kodun ($myInviteCode) panoya kopyalandı!")
+                                        }
+                                    },
+                                    onOpenFriendProfile = { profile ->
+                                        selectedFriendProfile = profile
+                                    },
+                                    onOpenBuddyRead = { br ->
+                                        selectedBuddyReadId = br.id
+                                    },
+                                    onStartDuel = { rivalUid, rivalName ->
+                                        communityViewModel.startReadingDuel(
+                                            myName = readerDisplayName,
+                                            opponentUid = rivalUid,
+                                            opponentName = rivalName,
+                                        )
+                                    },
+                                    onRespondDuel = { duelId, accept ->
+                                        communityViewModel.respondToDuel(duelId, accept)
+                                    },
+                                    isAdmin = isAdmin,
+                                    polls = pollsList,
+                                    marathons = marathonsList,
+                                    blindPacks = blindPacksList,
+                                    clubQuotes = clubQuotesList,
+                                    discussions = discussionsList,
+                                    activeDiscussionReplies = activeDiscussionReplies,
+                                    onVoteInPoll = flagshipViewModel::voteInPoll,
+                                    onClosePoll = flagshipViewModel::closePoll,
+                                    onCreateMarathon = { title, desc, target, days ->
+                                        flagshipViewModel.createMarathon(title, desc, target, days, readerDisplayName)
+                                    },
+                                    onUnwrapBlindPack = flagshipViewModel::unwrapBlindPack,
+                                    onToggleLikeClubQuote = flagshipViewModel::toggleLikeClubQuote,
+                                    onDeleteClubQuote = flagshipViewModel::deleteClubQuote,
+                                    onSaveClubQuoteToMine = { cq ->
+                                        val book = CatalogBook(
+                                            bookId = cq.bookId.ifBlank { sanitizeBookId("club_${cq.bookTitle}") },
+                                            workKey = "/works/${cq.bookId.ifBlank { sanitizeBookId(cq.bookTitle) }}",
+                                            title = cq.bookTitle,
+                                            author = cq.bookAuthor,
+                                        )
+                                        libraryViewModel.addQuote(book, cq.text, null, QuoteThemeKey.fromKey(cq.themeKey))
+                                    },
+                                    onPostDiscussionReply = { discId, text ->
+                                        flagshipViewModel.postDiscussionReply(discId, readerDisplayName, text)
+                                    },
+                                    onDeleteActivity = libraryViewModel::deleteClubActivity,
+                                    onDeletePoll = flagshipViewModel::deleteClubPoll,
+                                    onDeleteMarathon = flagshipViewModel::deleteClubMarathon,
+                                    onDeleteBlindPack = flagshipViewModel::deleteBlindBookPack,
+                                    onDeleteDiscussion = flagshipViewModel::deleteClubDiscussion,
+                                    onDeleteDiscussionReply = flagshipViewModel::deleteDiscussionReply,
                                 )
 
                                 KitaplikTab.LISTS -> ListsScreen(
@@ -1143,7 +1884,25 @@ private fun AuthenticatedKitaplikHost(
                                             onSignOutComplete = onSignedOut,
                                         )
                                     },
+                                    streakShieldStatus = streakShieldStatus,
+                                    themePalette = themePalette,
+                                    onThemePaletteChange = onThemePaletteChange,
+                                    quoteWidgetSourceMode = quoteWidgetSourceMode,
+                                    quoteWidgetVisualStyle = quoteWidgetVisualStyle,
+                                    onChangeQuoteWidgetSourceMode = { mode ->
+                                        scope.launch {
+                                            themePrefs.setQuoteWidgetSourceMode(mode)
+                                            NytheronQuoteWidgetProvider.updateWidgetPreferences(context, mode, quoteWidgetVisualStyle)
+                                        }
+                                    },
+                                    onChangeQuoteWidgetVisualStyle = { style ->
+                                        scope.launch {
+                                            themePrefs.setQuoteWidgetVisualStyle(style)
+                                            NytheronQuoteWidgetProvider.updateWidgetPreferences(context, quoteWidgetSourceMode, style)
+                                        }
+                                    },
                                 )
+                            }
                             }
                         }
                     }
@@ -1213,6 +1972,76 @@ private fun AuthenticatedKitaplikHost(
                 )
                 showDailyCheckIn = false
             },
+            onConfirmWithMood = { bookId, bookTitle, pages, minutes, moodKey ->
+                if (!moodKey.isNullOrBlank()) {
+                    flagshipViewModel.logQuickSessionWithMood(
+                        bookId = bookId ?: "daily_checkin",
+                        bookTitle = bookTitle,
+                        durationSeconds = (minutes * 60).coerceAtLeast(60),
+                        pagesRead = pages,
+                        moodKey = moodKey,
+                    )
+                    if (!bookId.isNullOrBlank() && pages > 0) {
+                        val existing = userBooksMap[bookId]
+                        if (existing != null) {
+                            val total = existing.pageCount?.toInt()?.takeIf { it > 0 }
+                            val nextPage = (existing.currentPage.toInt() + pages).let { p ->
+                                if (total != null) p.coerceAtMost(total) else p
+                            }
+                            libraryViewModel.updateProgress(bookId, nextPage, total)
+                        }
+                    }
+                    scope.launch { snackbarHostState.showSnackbar("Bugünkü okuma ($pages syf) ruh halinle kaydedildi!") }
+                } else {
+                    libraryViewModel.logDailyCheckIn(
+                        bookId = bookId,
+                        bookTitle = bookTitle,
+                        pagesRead = pages,
+                        minutesRead = minutes,
+                    )
+                }
+                showDailyCheckIn = false
+            },
+        )
+    }
+
+    if (showGlobalSearch) {
+        GlobalLibrarySearchDialog(
+            books = userBooksList,
+            quotes = quotesList,
+            pageNotes = allPageNotes,
+            vocab = vocabList,
+            onOpenBook = { book ->
+                showGlobalSearch = false
+                selectedBook = book
+            },
+            onDismiss = { showGlobalSearch = false },
+        )
+    }
+
+    val activeBlindBook = blindPackTargetBook
+    if (activeBlindBook != null) {
+        SendBlindPackDialog(
+            book = activeBlindBook,
+            members = friendClubProfiles,
+            currentUserId = user.uid,
+            preselectedRecipient = blindPackTargetRecipient,
+            onDismiss = {
+                blindPackTargetBook = null
+                blindPackTargetRecipient = null
+            },
+            onSend = { toUid, toName, clueMoods, clueHint ->
+                flagshipViewModel.sendBlindPack(
+                    myName = readerDisplayName,
+                    toUserId = toUid,
+                    toUserName = toName,
+                    book = activeBlindBook,
+                    clueMoods = clueMoods,
+                    clueHint = clueHint,
+                )
+                blindPackTargetBook = null
+                blindPackTargetRecipient = null
+            },
         )
     }
 
@@ -1244,6 +2073,29 @@ private fun AuthenticatedKitaplikHost(
                 null
             },
             onDismiss = { celebrationMilestone = null },
+        )
+    }
+
+    // First-Launch 2-Step Onboarding Setup Wizard (never loops once completed or skipped)
+    val shouldShowOnboarding = profileState is UiState.Success &&
+        booksState is UiState.Success &&
+        !onboardingCompletedLocal &&
+        !onboardingDismissedThisSession &&
+        currentProfile?.onboardingCompleted != true &&
+        userBooksList.isEmpty()
+
+    if (shouldShowOnboarding) {
+        OnboardingWizardDialog(
+            onComplete = { pages, minutes, genres ->
+                onboardingDismissedThisSession = true
+                scope.launch { themePrefs.setOnboardingCompletedLocal(true) }
+                communityViewModel.completeOnboarding(pages, minutes, genres)
+            },
+            onSkip = {
+                onboardingDismissedThisSession = true
+                scope.launch { themePrefs.setOnboardingCompletedLocal(true) }
+                communityViewModel.completeOnboarding(dailyPageGoal, dailyMinuteGoal, emptyList())
+            },
         )
     }
 }

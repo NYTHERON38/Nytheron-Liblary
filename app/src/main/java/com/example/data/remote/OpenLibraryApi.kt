@@ -79,6 +79,13 @@ interface OpenLibraryApi {
         @Query("limit") limit: Int = 50,
     ): okhttp3.ResponseBody
 
+    @GET("api/books")
+    suspend fun getBookByIsbnRaw(
+        @Query("bibkeys") bibkeys: String,
+        @Query("format") format: String = "json",
+        @Query("jscmd") jscmd: String = "data",
+    ): okhttp3.ResponseBody
+
     companion object {
         const val BASE_URL = "https://openlibrary.org/"
         const val SEARCH_FIELDS =

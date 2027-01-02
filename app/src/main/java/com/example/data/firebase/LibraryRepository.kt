@@ -491,18 +491,30 @@ class LibraryRepository(
         book: CatalogBook,
         rating: Int,
         existingBook: UserBook?,
+    ): Result<Unit> = updateBookHalfStarRating(
+        book = book,
+        halfSteps = rating.coerceIn(0, 5) * 2,
+        existingBook = existingBook,
+    )
+
+    suspend fun updateBookHalfStarRating(
+        book: CatalogBook,
+        halfSteps: Int,
+        existingBook: UserBook?,
     ): Result<Unit> {
         var docPath = "users/unknown/books"
         return try {
             val uid = requireUserId()
             val bookId = sanitizeBookId(book.bookId)
-            val safeRating = rating.coerceIn(0, 5).toLong()
+            val safeHalfSteps = halfSteps.coerceIn(0, 10)
+            val safeLegacyRating = if (safeHalfSteps <= 0) 0L else ((safeHalfSteps + 1) / 2).coerceIn(1, 5).toLong()
             val ref = db.collection("users").document(uid).collection("books").document(bookId)
             docPath = ref.path
             if (existingBook != null && existingBook.createdAt != null) {
                 ref.update(
                     mapOf(
-                        "rating" to safeRating,
+                        "rating" to safeLegacyRating,
+                        "ratingHalfSteps" to safeHalfSteps.toLong(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
@@ -518,7 +530,8 @@ class LibraryRepository(
                     "pageCount" to safePageCount,
                     "status" to ReadingStatus.READ.key,
                     "currentPage" to (safePageCount ?: 0L),
-                    "rating" to safeRating,
+                    "rating" to safeLegacyRating,
+                    "ratingHalfSteps" to safeHalfSteps.toLong(),
                     "favorite" to false,
                     "subjects" to book.subjects.take(10),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -1702,6 +1715,12 @@ class LibraryRepository(
         stats: ReadingStatsSummary,
         dailyPageGoal: Int,
         dailyMinuteGoal: Int,
+        inviteCode: String? = null,
+        readerPersona: String? = null,
+        topMoods: List<String> = emptyList(),
+        recentFinishedTitles: List<String> = emptyList(),
+        duelWins: Int = 0,
+        bingoCompletedCount: Int = 0,
     ): Result<Unit> {
         var docPath = "clubProfiles/unknown"
         return try {
@@ -1710,10 +1729,16 @@ class LibraryRepository(
             docPath = ref.path
             val safeName = displayName.trim().take(100).ifBlank { "Okur" }
             val safePhoto = photoUrl?.trim()?.take(500)?.takeIf { it.startsWith("https://") }
+            val safeInvite = inviteCode?.trim()?.uppercase()?.take(16)?.takeIf { it.isNotBlank() }
+                ?: com.example.data.model.generateInviteCode(uid)
+            val safePersona = readerPersona?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+            val safeMoods = topMoods.map { it.trim().take(24) }.filter { it.isNotBlank() }.distinct().take(3)
+            val safeRecent = recentFinishedTitles.map { it.trim().take(120) }.filter { it.isNotBlank() }.take(5)
             val payload = mapOf<String, Any?>(
                 "userId" to uid,
                 "displayName" to safeName,
                 "photoUrl" to safePhoto,
+                "inviteCode" to safeInvite,
                 "currentStreakDays" to stats.currentStreak.coerceIn(0, 10000).toLong(),
                 "longestStreakDays" to stats.longestStreak.coerceIn(0, 10000).toLong(),
                 "monthlyPages" to stats.monthlyPages.coerceIn(0, 500000).toLong(),
@@ -1722,6 +1747,11 @@ class LibraryRepository(
                 "totalPagesRead" to stats.totalSessionPages.coerceIn(0, 5000000).toLong(),
                 "dailyPageGoal" to dailyPageGoal.coerceIn(1, 1000).toLong(),
                 "dailyMinuteGoal" to dailyMinuteGoal.coerceIn(1, 600).toLong(),
+                "readerPersona" to safePersona,
+                "topMoods" to safeMoods,
+                "recentFinishedTitles" to safeRecent,
+                "duelWins" to duelWins.coerceIn(0, 10000).toLong(),
+                "bingoCompletedCount" to bingoCompletedCount.coerceIn(0, 1000).toLong(),
                 "visibility" to "public",
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
@@ -1866,6 +1896,116 @@ class LibraryRepository(
         return try {
             requireUserId()
             val ref = db.collection("bookRecommendations").document(recId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteClubActivity(activityId: String): Result<Unit> {
+        var docPath = "clubActivities/$activityId"
+        return try {
+            requireUserId()
+            val ref = db.collection("clubActivities").document(activityId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Admin User Moderation & Ban Enforcement (/bannedUsers/{userId}) ---
+
+    fun observeMyBanStatus(userId: String): Flow<com.example.data.model.BannedUser?> = flow {
+        val path = "bannedUsers/$userId"
+        emitAll(
+            db.collection("bannedUsers").document(userId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            com.example.data.model.BannedUser::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(userId, error, OperationType.GET, path)
+                    emit(null)
+                }
+        )
+    }
+
+    suspend fun fetchBannedUsersForAdmin(): Result<List<com.example.data.model.BannedUser>> {
+        val docPath = "bannedUsers"
+        return try {
+            requireUserId()
+            val snap = db.collection("bannedUsers")
+                .limit(200)
+                .get()
+                .await()
+            val banned = snap.toObjects(
+                com.example.data.model.BannedUser::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            ).sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            Result.success(banned)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun banUserAsAdmin(
+        targetUid: String,
+        displayName: String,
+        email: String?,
+        reason: String,
+    ): Result<Unit> {
+        var docPath = "bannedUsers/$targetUid"
+        return try {
+            val adminUid = requireUserId()
+            require(targetUid.isNotBlank() && targetUid != adminUid) {
+                "Kendi yönetici hesabınızı banlayamazsınız."
+            }
+            val cleanReason = reason.trim().take(500).ifBlank { "Topluluk kuralları ihlali" }
+            val ref = db.collection("bannedUsers").document(targetUid)
+            docPath = ref.path
+            val payload = mapOf<String, Any?>(
+                "userId" to targetUid,
+                "displayName" to displayName.trim().take(100).ifBlank { "Okur" },
+                "email" to email?.trim()?.take(150)?.takeIf { it.isNotBlank() },
+                "reason" to cleanReason,
+                "bannedByUid" to adminUid,
+                "createdAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unbanUserAsAdmin(targetUid: String): Result<Unit> {
+        var docPath = "bannedUsers/$targetUid"
+        return try {
+            requireUserId()
+            val ref = db.collection("bannedUsers").document(targetUid)
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)

@@ -4,6 +4,8 @@ import com.example.data.model.CatalogBook
 import com.example.data.model.SearchFilters
 import com.example.data.model.SearchLanguageFilter
 import com.example.data.model.SearchYearFilter
+import com.example.data.model.TurkishPublisher
+import com.example.data.model.TurkishPublisherCatalog
 import com.example.data.model.sanitizeBookId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +96,23 @@ class CatalogRepository(
             val isPlainUserSearch = !cleanQuery.contains(" OR ") &&
                 !cleanQuery.contains("subject:") &&
                 !cleanQuery.contains("author:") &&
+                !cleanQuery.contains("publisher:") &&
+                !cleanQuery.contains("inpublisher:") &&
                 !cleanQuery.contains("first_publish_year:")
+
+            // Direct Turkish publisher search (e.g. "Epsilon Yayınevi", "Pegasus", "İş Bankası", "Ephesus")
+            if (isPlainUserSearch) {
+                val detectedPublisher = TurkishPublisher.detectFromQuery(cleanQuery)
+                if (detectedPublisher != null) {
+                    return@withContext searchPublisherBooks(
+                        publisher = detectedPublisher.first,
+                        subQuery = detectedPublisher.second,
+                        page = page,
+                        limit = limit,
+                        filters = filters,
+                    )
+                }
+            }
 
             val effectiveQuery = if (isPlainUserSearch) sanitizeTurkishSearchQuery(cleanQuery) else cleanQuery
             val includeAllLanguages = filters.language == SearchLanguageFilter.ALL
@@ -145,6 +163,203 @@ class CatalogRepository(
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches paginated books specifically from a Turkish publisher (Türkiye İş Bankası Kültür Yayınları,
+     * Pegasus Yayınları, Epsilon Yayınevi, Ephesus Yayınları) by combining live Google Books (`inpublisher:`),
+     * Open Library (`publisher:`), and Apple Books TR queries with the verified curated catalog foundation.
+     */
+    suspend fun searchPublisherBooks(
+        publisher: TurkishPublisher,
+        subQuery: String = "",
+        page: Int = 1,
+        limit: Int = 24,
+        filters: SearchFilters = SearchFilters(),
+    ): Result<SearchPageResult> = withContext(Dispatchers.IO) {
+        try {
+            val cleanSub = subQuery.trim()
+            val cacheKey = "pub|${publisher.id}|${cleanSub.lowercase(TR_LOCALE)}|$page|$limit|${filters.yearRange.key}|${filters.sort.key}"
+            val now = System.currentTimeMillis()
+            synchronized(searchCache) {
+                val cached = searchCache[cacheKey]
+                if (cached != null && (now - cached.timestampMs) <= CACHE_TTL_MS) {
+                    return@withContext Result.success(cached.result)
+                }
+            }
+
+            val curatedMatches = if (page == 1) {
+                TurkishPublisherCatalog.searchCurated(cleanSub, publisher)
+                    .filter { matchesYearFilter(it.publishYear, filters.yearRange) }
+            } else {
+                emptyList()
+            }
+
+            val (googlePair, olTriple, appleList) = coroutineScope {
+                val googleDeferred = async {
+                    runCatching {
+                        val maxPerCall = limit.coerceIn(1, 30)
+                        val primaryPubClause = publisher.googlePublisherQueries.first()
+                        val primaryQuery = if (cleanSub.isBlank()) primaryPubClause else "$cleanSub $primaryPubClause"
+                        val startIndex = ((page - 1) * maxPerCall).coerceAtLeast(0)
+                        var response = googleBooksApi.searchVolumes(
+                            query = primaryQuery,
+                            langRestrict = "tr",
+                            maxResults = maxPerCall,
+                            startIndex = startIndex,
+                        )
+                        // If primary spelling returned empty, automatically try alternate spelling
+                        if (response.items.isNullOrEmpty() && publisher.googlePublisherQueries.size > 1) {
+                            val altClause = publisher.googlePublisherQueries[1]
+                            val altQuery = if (cleanSub.isBlank()) altClause else "$cleanSub $altClause"
+                            response = googleBooksApi.searchVolumes(
+                                query = altQuery,
+                                langRestrict = "tr",
+                                maxResults = maxPerCall,
+                                startIndex = startIndex,
+                            )
+                        }
+                        val items = response.items.orEmpty()
+                        val mapped = items.mapNotNull { item ->
+                            val rawPub = item.volumeInfo?.publisher
+                            val book = mapGoogleBookIfTurkish(item, allowFallbackNonTurkish = false) ?: return@mapNotNull null
+                            if (!matchesYearFilter(book.publishYear, filters.yearRange)) return@mapNotNull null
+                            // Ensure publisher tag stays clean & consistent
+                            val normalizedPub = if (rawPub.isNullOrBlank() || publisher.matchesPublisherName(rawPub)) {
+                                publisher.displayName
+                            } else {
+                                rawPub.trim()
+                            }
+                            book.copy(
+                                publisher = normalizedPub,
+                                sourceLabel = publisher.shortName,
+                            )
+                        }
+                        val exactMatches = mapped.filter { publisher.matchesPublisherName(it.publisher) }
+                        val finalGoogle = if (exactMatches.isNotEmpty()) exactMatches else mapped
+                        val totalItems = response.totalItems
+                        val hasMoreGoogle = items.size >= (maxPerCall / 2) || (startIndex + items.size) < totalItems
+                        Triple(finalGoogle, totalItems, hasMoreGoogle)
+                    }
+                }
+
+                val olDeferred = async {
+                    runCatching {
+                        val olClauses = buildList {
+                            add("(${publisher.openLibraryQuery})")
+                            if (cleanSub.isNotBlank()) add("($cleanSub)")
+                            filters.yearRange.queryClause?.let { add(it) }
+                        }
+                        val response = api.searchBooks(
+                            query = olClauses.joinToString(" "),
+                            page = page,
+                            limit = limit,
+                            sort = filters.sort.apiParam,
+                            lang = "tr",
+                        )
+                        val mapped = response.docs.mapNotNull { doc ->
+                            val book = mapDocToTurkishBook(doc, allowFallbackNonTurkish = false) ?: return@mapNotNull null
+                            val matchedPub = doc.publisher?.firstOrNull { publisher.matchesPublisherName(it) }
+                                ?: doc.editions?.docs?.firstNotNullOfOrNull { ed ->
+                                    ed.publisher?.firstOrNull { publisher.matchesPublisherName(it) }
+                                }
+                            book.copy(
+                                publisher = if (matchedPub != null) publisher.displayName else (book.publisher ?: publisher.displayName),
+                                sourceLabel = publisher.shortName,
+                            )
+                        }
+                        Triple(mapped, response.numFound, response.docs.size >= (limit / 2))
+                    }
+                }
+
+                val appleDeferred = if (page == 1) {
+                    async {
+                        runCatching {
+                            val term = if (cleanSub.isBlank()) publisher.appleSearchTerm else "${publisher.appleSearchTerm} $cleanSub"
+                            val response = appleBooksApi.searchBooks(
+                                term = term,
+                                country = "tr",
+                                lang = "tr_tr",
+                                limit = 25,
+                            )
+                            response.results
+                                .mapNotNull { mapAppleBookIfTurkish(it) }
+                                .filter { matchesYearFilter(it.publishYear, filters.yearRange) }
+                                .map { it.copy(publisher = it.publisher ?: publisher.displayName, sourceLabel = publisher.shortName) }
+                        }
+                    }
+                } else null
+
+                Triple(
+                    googleDeferred.await(),
+                    olDeferred.await(),
+                    appleDeferred?.await(),
+                )
+            }
+
+            val googleBooks = googlePair.getOrNull()?.first.orEmpty()
+            val googleTotal = googlePair.getOrNull()?.second ?: 0
+            val googleHasMore = googlePair.getOrNull()?.third ?: false
+            val olBooks = olTriple.getOrNull()?.first.orEmpty()
+            val olTotal = olTriple.getOrNull()?.second ?: 0
+            val olHasMore = olTriple.getOrNull()?.third ?: false
+            val appleBooks = appleList?.getOrNull().orEmpty()
+
+            val liveMerged = mergeBooks(
+                primary = mergeBooks(primary = googleBooks, secondary = olBooks),
+                secondary = appleBooks,
+            )
+            val combined = if (page == 1) {
+                mergeBooks(primary = liveMerged, secondary = curatedMatches)
+            } else {
+                liveMerged
+            }
+
+            val sourcesUsed = buildList {
+                if (googleBooks.isNotEmpty()) add("Google Books")
+                if (olBooks.isNotEmpty()) add("Open Library")
+                if (appleBooks.isNotEmpty()) add("Apple Books")
+                if (curatedMatches.isNotEmpty()) add(publisher.shortName)
+            }
+
+            val pageResult = SearchPageResult(
+                books = combined,
+                totalFound = maxOf(googleTotal, olTotal, combined.size),
+                hasMore = googleHasMore || olHasMore,
+                sourcesUsed = sourcesUsed,
+                usedGlobalFallback = false,
+            )
+
+            if (combined.isNotEmpty()) {
+                synchronized(searchCache) {
+                    searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), pageResult)
+                    while (searchCache.size > MAX_CACHE_ENTRIES) {
+                        val oldestKey = searchCache.entries.firstOrNull()?.key ?: break
+                        searchCache.remove(oldestKey)
+                    }
+                }
+            }
+
+            Result.success(pageResult)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val fallbackCurated = if (page == 1) {
+                TurkishPublisherCatalog.searchCurated(subQuery.trim(), publisher)
+            } else emptyList()
+            if (fallbackCurated.isNotEmpty()) {
+                Result.success(
+                    SearchPageResult(
+                        books = fallbackCurated,
+                        totalFound = fallbackCurated.size,
+                        hasMore = false,
+                        sourcesUsed = listOf(publisher.shortName),
+                    )
+                )
+            } else {
+                Result.failure(e)
+            }
         }
     }
 
@@ -657,61 +872,124 @@ class CatalogRepository(
         }
     }
 
+    private fun isbn13ToIsbn10(isbn13: String): String? {
+        if (isbn13.length != 13 || !isbn13.startsWith("978") || !isbn13.all { it.isDigit() }) return null
+        val core = isbn13.substring(3, 12)
+        var sum = 0
+        for (i in 0 until 9) {
+            sum += (core[i] - '0') * (10 - i)
+        }
+        val rem = 11 - (sum % 11)
+        val check = when (rem) {
+            10 -> "X"
+            11 -> "0"
+            else -> rem.toString()
+        }
+        return core + check
+    }
+
     suspend fun findBookByIsbn(rawIsbn: String): Result<CatalogBook?> = withContext(Dispatchers.IO) {
         try {
             val cleaned = rawIsbn.filter { it.isDigit() || it == 'X' || it == 'x' }.uppercase()
             if (cleaned.length < 8) {
                 return@withContext Result.success(null)
             }
+            val isbn10 = isbn13ToIsbn10(cleaned)
+
             coroutineScope {
-                val olDeferred = async {
+                val olDirectDeferred = async {
                     runCatching {
-                        val response = api.searchBooks(query = "isbn:$cleaned", page = 1, limit = 5, lang = "tr")
-                        response.docs.firstNotNullOfOrNull { doc ->
+                        val bibkey = "ISBN:$cleaned"
+                        val rawJson = api.getBookByIsbnRaw(bibkeys = bibkey).string()
+                        parseOpenLibraryIsbnApiJson(rawJson, bibkey, cleaned)
+                    }
+                }
+                val olSearchDeferred = async {
+                    runCatching {
+                        // Do NOT restrict lang="tr" on exact ISBN search; many Turkish editions omit language tags
+                        val response = api.searchBooks(query = "isbn:$cleaned", page = 1, limit = 5, lang = null)
+                        val firstHit = response.docs.firstNotNullOfOrNull { doc ->
                             mapDocToTurkishBook(doc, allowFallbackNonTurkish = true)?.copy(isbn = cleaned)
+                        }
+                        if (firstHit != null) {
+                            firstHit
+                        } else if (isbn10 != null) {
+                            val alt = api.searchBooks(query = "isbn:$isbn10", page = 1, limit = 5, lang = null)
+                            alt.docs.firstNotNullOfOrNull { doc ->
+                                mapDocToTurkishBook(doc, allowFallbackNonTurkish = true)?.copy(isbn = cleaned)
+                            }
+                        } else {
+                            null
                         }
                     }
                 }
                 val googleDeferred = async {
                     runCatching {
-                        val response = googleBooksApi.searchVolumes(
-                            query = "isbn:$cleaned",
-                            langRestrict = null,
-                            maxResults = 5,
-                        )
-                        response.items.orEmpty().firstNotNullOfOrNull {
-                            mapGoogleBookIfTurkish(it, allowFallbackNonTurkish = true)?.copy(isbn = cleaned)
+                        val queries = buildList {
+                            add("isbn:$cleaned")
+                            if (isbn10 != null) add("isbn:$isbn10")
+                            add(cleaned)
                         }
+                        var found: CatalogBook? = null
+                        for (q in queries) {
+                            val response = googleBooksApi.searchVolumes(
+                                query = q,
+                                langRestrict = null,
+                                maxResults = 5,
+                            )
+                            val candidate = response.items.orEmpty().firstNotNullOfOrNull {
+                                mapGoogleBookIfTurkish(it, allowFallbackNonTurkish = true)?.copy(isbn = cleaned)
+                            }
+                            if (candidate != null) {
+                                found = candidate
+                                break
+                            }
+                        }
+                        found
                     }
                 }
                 val appleDeferred = async {
                     runCatching {
-                        val response = appleBooksApi.searchBooks(
+                        val trRes = appleBooksApi.searchBooks(
                             term = cleaned,
                             country = "tr",
                             lang = "tr_tr",
                             limit = 5,
                         )
-                        response.results.firstNotNullOfOrNull {
+                        trRes.results.firstNotNullOfOrNull {
                             mapAppleBookIfTurkish(it, allowWithoutDiacritics = true)?.copy(isbn = cleaned)
+                        } ?: run {
+                            val usRes = appleBooksApi.searchBooks(
+                                term = cleaned,
+                                country = "us",
+                                lang = "en_us",
+                                limit = 5,
+                            )
+                            usRes.results.firstNotNullOfOrNull {
+                                mapAppleBookIfTurkish(it, allowWithoutDiacritics = true)?.copy(isbn = cleaned)
+                            }
                         }
                     }
                 }
 
-                val olRes = olDeferred.await()
+                val olDirectRes = olDirectDeferred.await()
+                val olRes = olSearchDeferred.await()
                 val googleRes = googleDeferred.await()
                 val appleRes = appleDeferred.await()
 
                 val candidates = listOfNotNull(
-                    olRes.getOrNull(),
                     googleRes.getOrNull(),
+                    olDirectRes.getOrNull(),
+                    olRes.getOrNull(),
                     appleRes.getOrNull(),
                 )
-                val best = candidates.reduceOrNull { acc, next -> mergeSingleBook(acc, next) }
+                val merged = candidates.reduceOrNull { acc, next -> mergeSingleBook(acc, next) }
+                val best = merged ?: fetchTurkishBookByIsbnFallback(cleaned)
 
-                if (best == null && olRes.isFailure && googleRes.isFailure && appleRes.isFailure) {
-                    val cause = olRes.exceptionOrNull()
-                        ?: googleRes.exceptionOrNull()
+                if (best == null && olDirectRes.isFailure && olRes.isFailure && googleRes.isFailure && appleRes.isFailure) {
+                    val cause = googleRes.exceptionOrNull()
+                        ?: olDirectRes.exceptionOrNull()
+                        ?: olRes.exceptionOrNull()
                         ?: appleRes.exceptionOrNull()
                     if (cause is CancellationException) throw cause
                     return@coroutineScope Result.failure(cause ?: IllegalStateException("ISBN araması başarısız."))
@@ -725,6 +1003,125 @@ class CatalogRepository(
             Result.failure(e)
         }
     }
+
+    private fun parseOpenLibraryIsbnApiJson(rawJson: String, bibkey: String, cleanedIsbn: String): CatalogBook? {
+        val root = runCatching { org.json.JSONObject(rawJson) }.getOrNull() ?: return null
+        val obj = root.optJSONObject(bibkey) ?: return null
+        val title = obj.optString("title").trim()
+        if (title.isBlank()) return null
+
+        val authorsArr = obj.optJSONArray("authors")
+        val authors = buildList {
+            if (authorsArr != null) {
+                for (i in 0 until authorsArr.length()) {
+                    val name = authorsArr.optJSONObject(i)?.optString("name")?.trim()
+                    if (!name.isNullOrBlank()) add(name)
+                }
+            }
+        }.joinToString(", ").ifBlank { "Bilinmeyen Yazar" }
+
+        val coverObj = obj.optJSONObject("cover")
+        val coverUrl = (
+            coverObj?.optString("large")?.takeIf { it.startsWith("https://") }
+                ?: coverObj?.optString("medium")?.takeIf { it.startsWith("https://") }
+                ?: "https://covers.openlibrary.org/b/isbn/$cleanedIsbn-L.jpg?default=false"
+            )
+        val pages = obj.optInt("number_of_pages", 0).takeIf { it > 0 }
+        val publishYear = Regex("(19|20)\\d{2}").find(obj.optString("publish_date"))?.value?.toIntOrNull()
+        val key = obj.optString("key").trim().ifBlank { "/isbn/$cleanedIsbn" }
+        val bookId = sanitizeBookId(key.substringAfterLast("/").ifBlank { "isbn_$cleanedIsbn" })
+
+        return CatalogBook(
+            bookId = bookId,
+            workKey = key,
+            title = title,
+            author = authors,
+            coverUrl = coverUrl,
+            thumbnailUrl = coverUrl,
+            publishYear = publishYear,
+            pageCount = pages,
+            isbn = cleanedIsbn,
+            sourceLabel = if (isTurkishIsbn(cleanedIsbn)) "Türkçe Baskı" else "Global Katalog",
+        )
+    }
+
+    /**
+     * Fallback lookup for Turkish publisher ISBNs (978975 / 978605 / 978625) that are not indexed
+     * in Google Books or OpenLibrary. Queries public bookstore search metadata safely.
+     */
+    private fun fetchTurkishBookByIsbnFallback(cleanedIsbn: String): CatalogBook? {
+        if (!isTurkishIsbn(cleanedIsbn)) return null
+        return runCatching {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+            val req = okhttp3.Request.Builder()
+                .url("https://www.kitapyurdu.com/index.php?route=product/search&filter_name=$cleanedIsbn")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                )
+                .header("Accept-Language", "tr-TR,tr;q=0.9")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val html = resp.body?.string().orEmpty()
+                if (html.isBlank()) return@use null
+
+                // Match product card title, author, and image inside Kitapyurdu search result
+                val productBlock = Regex(
+                    """<div[^>]*class="[^"]*product-cr[^"]*"[\s\S]{0,3500}?</div>\s*</div>""",
+                    RegexOption.IGNORE_CASE,
+                ).find(html)?.value ?: html.take(30000)
+
+                val titleRaw = Regex(
+                    """<div[^>]*class="[^"]*name[^"]*"[^>]*>[\s\S]*?<span[^>]*>([^<]{2,200})</span>""",
+                    RegexOption.IGNORE_CASE,
+                ).find(productBlock)?.groupValues?.getOrNull(1)
+                    ?: Regex(
+                        """title="([^"]{2,200})"[^>]*class="[^"]*pr-img-link""",
+                        RegexOption.IGNORE_CASE,
+                    ).find(productBlock)?.groupValues?.getOrNull(1)
+                    ?: return@use null
+
+                val authorRaw = Regex(
+                    """<div[^>]*class="[^"]*author[^"]*"[^>]*>[\s\S]*?<span[^>]*>([^<]{2,150})</span>""",
+                    RegexOption.IGNORE_CASE,
+                ).find(productBlock)?.groupValues?.getOrNull(1) ?: "Bilinmeyen Yazar"
+
+                val imgRaw = Regex(
+                    """https://img\.kitapyurdu\.com/v1/getImage/fn:\d+/wh:[^"'\s]+""",
+                    RegexOption.IGNORE_CASE,
+                ).find(productBlock)?.value
+
+                val cleanTitle = decodeBasicHtmlEntities(titleRaw).trim()
+                val cleanAuthor = decodeBasicHtmlEntities(authorRaw).trim().ifBlank { "Bilinmeyen Yazar" }
+                if (cleanTitle.isBlank()) return@use null
+
+                CatalogBook(
+                    bookId = sanitizeBookId("isbn_$cleanedIsbn"),
+                    workKey = "/isbn/$cleanedIsbn",
+                    title = cleanTitle,
+                    author = cleanAuthor,
+                    coverUrl = imgRaw,
+                    thumbnailUrl = imgRaw,
+                    isbn = cleanedIsbn,
+                    sourceLabel = "Türkçe Baskı",
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun decodeBasicHtmlEntities(input: String): String = input
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
 
     private fun mergeBooks(
         primary: List<CatalogBook>,
@@ -1311,6 +1708,10 @@ class CatalogRepository(
 
         val turkishSubjects = translateAndFilterSubjects(doc.subject.orEmpty())
         val bookId = sanitizeBookId(rawKey)
+        val resolvedPublisher = bestTurkishEdition?.publisher?.firstOrNull { isTurkishPublisher(it) }
+            ?: bestTurkishEdition?.publisher?.firstOrNull()
+            ?: doc.publisher?.firstOrNull { isTurkishPublisher(it) }
+            ?: doc.publisher?.firstOrNull()
 
         return CatalogBook(
             bookId = bookId,
@@ -1326,6 +1727,7 @@ class CatalogRepository(
             subjects = turkishSubjects,
             isbn = preferredIsbn,
             sourceLabel = if (resolvedAsGlobal) "Global Katalog" else "Türkçe Baskı",
+            publisher = resolvedPublisher?.trim()?.take(120),
         )
     }
 
@@ -1448,6 +1850,7 @@ class CatalogRepository(
             description = resolvedDesc,
             isbn = preferredIsbn,
             sourceLabel = if (isTurkishMatch) "Türkçe Baskı" else "Global Katalog",
+            publisher = info.publisher?.trim()?.take(120)?.takeIf { it.isNotBlank() },
         )
     }
 

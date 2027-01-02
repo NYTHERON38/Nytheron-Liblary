@@ -65,13 +65,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.EmojiEvents
+import com.example.data.model.BookQuote
+import com.example.data.model.CatalogBook
 import com.example.data.model.DailyPacePreset
+import com.example.data.model.ReadingSession
 import com.example.data.model.ReadingStatsSummary
 import com.example.data.model.ReadingStatus
 import com.example.data.model.StreakMilestone
+import com.example.data.model.StreakShieldStatus
 import com.example.data.model.UserBook
+import com.example.data.model.WishlistItem
+import com.example.data.model.computeLibraryBudget
+import com.example.data.model.computeMonthlyBingo
+import com.example.data.model.computeReaderDna
+import com.example.data.model.computeReadingRhythm
+import com.example.data.model.computeReadingTimeline
+import com.example.data.model.computeReadingTrophies
+import com.example.data.model.computeXpAndRank
 import com.example.data.model.formatIsoDateTr
+import com.example.ui.components.BookTournamentDialog
+import com.example.ui.components.FinishDateSimulatorDialog
+import com.example.ui.components.LibraryBudgetCard
+import com.example.ui.components.MonthlyBingoCard
+import com.example.ui.components.ReaderDnaCard
+import com.example.ui.components.ReadingRhythmCard
+import com.example.ui.components.ReadingTimelineSection
+import com.example.ui.components.StreakShieldRescueBanner
+import com.example.ui.components.XpAndTrophyShowcaseCard
 import com.example.ui.theme.LoraFontFamily
+import com.example.ui.utils.QuoteShareUtil
 import com.example.ui.utils.StreakShareCardUtil
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -88,6 +112,20 @@ fun ReadingAnalyticsScreen(
     onUpdateDailyGoals: (pages: Int, minutes: Int) -> Unit,
     onOpenDailyCheckIn: () -> Unit,
     onPreviewMilestone: (StreakMilestone) -> Unit,
+    canPreviewLockedMilestones: Boolean = false,
+    onNotify: (String) -> Unit = {},
+    sessions: List<ReadingSession> = emptyList(),
+    quotes: List<BookQuote> = emptyList(),
+    streakShieldStatus: StreakShieldStatus? = null,
+    onUseStreakShield: (String) -> Unit = {},
+    onOpenBook: (CatalogBook) -> Unit = {},
+    wishlist: List<WishlistItem> = emptyList(),
+    weekendPageGoal: Int? = null,
+    weekendMinuteGoal: Int? = null,
+    onUpdateWeekendGoals: ((Int, Int) -> Unit)? = null,
+    pinnedTrophyId: String? = null,
+    onPinTrophy: (String?) -> Unit = {},
+    duelWinsCount: Int = 0,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -95,10 +133,27 @@ fun ReadingAnalyticsScreen(
     val readBooksCount = remember(books) { books.count { it.readingStatus == ReadingStatus.READ } }
     val nextMilestone = remember(stats.currentStreak) { StreakMilestone.nextTarget(stats.currentStreak) }
     val highestMilestone = remember(stats.currentStreak) { StreakMilestone.highestUnlocked(stats.currentStreak) }
+    val monthlyBingo = remember(books, sessions, quotes, stats) {
+        computeMonthlyBingo(books, sessions, quotes, stats)
+    }
+    val readerDna = remember(books) { computeReaderDna(books) }
+    val readingTimeline = remember(books) { computeReadingTimeline(books) }
+    val xpSummary = remember(books, sessions, quotes.size, duelWinsCount, monthlyBingo.completedCellsCount, stats.longestStreak) {
+        computeXpAndRank(books, sessions, quotes.size, duelWinsCount, monthlyBingo.completedCellsCount, stats.longestStreak)
+    }
+    val trophies = remember(books, sessions, quotes, duelWinsCount, stats.longestStreak) {
+        computeReadingTrophies(books, sessions, quotes, duelWinsCount, stats.longestStreak)
+    }
+    val rhythm = remember(sessions) { computeReadingRhythm(sessions) }
+    val budget = remember(books, wishlist) { computeLibraryBudget(books, wishlist) }
 
     var draftPageGoal by remember(dailyPageGoal) { mutableStateOf(dailyPageGoal.toString()) }
     var draftMinuteGoal by remember(dailyMinuteGoal) { mutableStateOf(dailyMinuteGoal.toString()) }
+    var draftWeekendPages by remember(weekendPageGoal) { mutableStateOf((weekendPageGoal ?: (dailyPageGoal + 15)).toString()) }
+    var draftWeekendMinutes by remember(weekendMinuteGoal) { mutableStateOf((weekendMinuteGoal ?: (dailyMinuteGoal + 15)).toString()) }
     var selectedHeatmapDay by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
+    var showTournamentDialog by remember { mutableStateOf(false) }
+    var showSimulatorDialog by remember { mutableStateOf(false) }
 
     // Build 26-week (182-day) GitHub-style calendar heatmap grid ending today
     val heatmapWeeks = remember(stats.dailyActivityMap) {
@@ -155,6 +210,15 @@ fun ReadingAnalyticsScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (streakShieldStatus?.canRescueNow == true) {
+                item(key = "analytics_shield_rescue") {
+                    StreakShieldRescueBanner(
+                        status = streakShieldStatus,
+                        onUseShield = onUseStreakShield,
+                    )
+                }
+            }
+
             // 1. Duolingo-style Streak Hero & Today Check-in Card
             item(key = "streak_hero") {
                 val accentColor = highestMilestone?.let { Color(0xFF000000L or (it.primaryHex and 0xFFFFFFL)) }
@@ -402,8 +466,124 @@ fun ReadingAnalyticsScreen(
                                 Text("Kaydet")
                             }
                         }
+
+                        if (onUpdateWeekendGoals != null) {
+                            Text(
+                                text = "Esnek Hafta Sonu Hedefi (Cmt & Paz)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = draftWeekendPages,
+                                    onValueChange = { if (it.all(Char::isDigit) && it.length <= 4) draftWeekendPages = it },
+                                    label = { Text("H.Sonu syf") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = draftWeekendMinutes,
+                                    onValueChange = { if (it.all(Char::isDigit) && it.length <= 3) draftWeekendMinutes = it },
+                                    label = { Text("H.Sonu dk") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        val wp = draftWeekendPages.toIntOrNull()?.coerceIn(1, 1000) ?: dailyPageGoal
+                                        val wm = draftWeekendMinutes.toIntOrNull()?.coerceIn(1, 600) ?: dailyMinuteGoal
+                                        onUpdateWeekendGoals(wp, wm)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(52.dp),
+                                ) {
+                                    Text("Uygula")
+                                }
+                            }
+                        }
                     }
                 }
+            }
+
+            // 2b. Monthly Story Share + Book Tournament & Finish Date Simulator Quick Tools
+            item(key = "flagship_quick_tools") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = { showTournamentDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("open_book_tournament_button"),
+                        ) {
+                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Kitap Turnuvası", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FilledTonalButton(
+                            onClick = { showSimulatorDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("open_finish_simulator_button"),
+                        ) {
+                            Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Bitirme Simülatörü", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val monthTitle = SimpleDateFormat("MMMM yyyy", Locale.forLanguageTag("tr-TR")).format(Calendar.getInstance().time)
+                            val monthPrefix = SimpleDateFormat("yyyy-MM", Locale.US).format(Calendar.getInstance().time)
+                            val thisMonthBooks = books.filter {
+                                it.readingStatus == ReadingStatus.READ &&
+                                    (it.finishedDate?.startsWith(monthPrefix) == true ||
+                                        it.updatedAt?.toDate()?.let { d -> SimpleDateFormat("yyyy-MM", Locale.US).format(d) == monthPrefix } == true)
+                            }.ifEmpty { books.filter { it.readingStatus == ReadingStatus.READ }.take(7) }
+                            runCatching {
+                                QuoteShareUtil.shareMonthlyReadsStory(
+                                    context = context,
+                                    monthTitle = monthTitle,
+                                    booksFinished = thisMonthBooks,
+                                    monthlyPages = stats.monthlyPages,
+                                    currentStreak = stats.currentStreak,
+                                    readerName = readerName,
+                                )
+                            }.onFailure { onNotify("Aylık özet kartı oluşturulamadı.") }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("share_monthly_reads_story_button"),
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("“Bu Ay Okuduklarım” 9:16 Hikaye Kartı Paylaş")
+                    }
+                }
+            }
+
+            // 2c. XP Rank & 10-Trophy Showcase
+            item(key = "xp_trophies") {
+                XpAndTrophyShowcaseCard(
+                    xpSummary = xpSummary,
+                    trophies = trophies,
+                    pinnedTrophyId = pinnedTrophyId,
+                    onPinTrophy = onPinTrophy,
+                )
             }
 
             // 3. 12 Milestone Badges & Unique Animation Gallery (10..1000 Days)
@@ -436,7 +616,11 @@ fun ReadingAnalyticsScreen(
                             )
                         }
                         Text(
-                            text = "Her özel günün kendine özgü animasyonu ve TikTok/Instagram paylaşım kartı vardır. Önizlemek veya paylaşmak için bir rozete dokun.",
+                            text = if (canPreviewLockedMilestones) {
+                                "Yönetici önizlemesi açık: Kilitli rozetleri ve LEGENDARY animasyonunu test etmek için dokunabilirsin."
+                            } else {
+                                "Her özel günün kendine özgü gizli animasyonu ve TikTok/Instagram paylaşım kartı vardır. Serini büyüterek kilitleri aç!"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -447,6 +631,7 @@ fun ReadingAnalyticsScreen(
                         ) {
                             StreakMilestone.numericMilestones.forEach { tier ->
                                 val unlocked = stats.currentStreak >= tier.days || stats.longestStreak >= tier.days
+                                val canOpen = unlocked || canPreviewLockedMilestones
                                 val tierColor = Color(0xFF000000L or (tier.primaryHex and 0xFFFFFFL))
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
@@ -461,7 +646,13 @@ fun ReadingAnalyticsScreen(
                                     ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onPreviewMilestone(tier) }
+                                        .clickable {
+                                            if (canOpen) {
+                                                onPreviewMilestone(tier)
+                                            } else {
+                                                onNotify("Bu özel animasyon ${tier.days} gün seriye ulaştığında açılır!")
+                                            }
+                                        }
                                         .testTag("milestone_tile_${tier.days}"),
                                 ) {
                                     Row(
@@ -487,6 +678,7 @@ fun ReadingAnalyticsScreen(
 
                         // Final Capstone Showcase: LEGENDARY (unlocked after 1000 days, nothing after)
                         val legendaryUnlocked = stats.currentStreak >= 1000 || stats.longestStreak >= 1000
+                        val canOpenLegendary = legendaryUnlocked || canPreviewLockedMilestones
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color(0xFF14082E),
@@ -504,7 +696,13 @@ fun ReadingAnalyticsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { onPreviewMilestone(StreakMilestone.LEGENDARY) }
+                                .clickable {
+                                    if (canOpenLegendary) {
+                                        onPreviewMilestone(StreakMilestone.LEGENDARY)
+                                    } else {
+                                        onNotify("LEGENDARY son zirve animasyonu 1000 günlük seriyi tamamladığında açılır!")
+                                    }
+                                }
                                 .testTag("milestone_tile_legendary"),
                         ) {
                             Row(
@@ -541,10 +739,10 @@ fun ReadingAnalyticsScreen(
                                             color = Color(0xFFFFFBEB),
                                         )
                                         Text(
-                                            text = if (legendaryUnlocked) {
-                                                "Açıldı! 1000+ gün — Bundan sonrası yok"
-                                            } else {
-                                                "1000 gün sonrası açılır • Animasyonu izle"
+                                            text = when {
+                                                legendaryUnlocked -> "Açıldı! 1000+ gün — Bundan sonrası yok"
+                                                canPreviewLockedMilestones -> "Yönetici Önizlemesi • 1000 gün sonrası açılır"
+                                                else -> "1000 gün seriyi tamamladığında açılır • Gizli son zirve"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFF22D3EE),
@@ -552,9 +750,9 @@ fun ReadingAnalyticsScreen(
                                     }
                                 }
                                 Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Legendary animasyonunu oynat",
-                                    tint = Color(0xFFFFD700),
+                                    imageVector = if (canOpenLegendary) Icons.Rounded.PlayArrow else Icons.Rounded.Lock,
+                                    contentDescription = if (canOpenLegendary) "Legendary animasyonunu oynat" else "Kilitli",
+                                    tint = if (canOpenLegendary) Color(0xFFFFD700) else Color(0xFF94A3B8),
                                     modifier = Modifier.size(24.dp),
                                 )
                             }
@@ -739,6 +937,47 @@ fun ReadingAnalyticsScreen(
                     }
                 }
             }
+
+            // 6. Monthly 3x3 Reading Bingo
+            item(key = "monthly_bingo") {
+                MonthlyBingoCard(board = monthlyBingo)
+            }
+
+            // 7. Reader DNA Breakdown
+            item(key = "reader_dna") {
+                ReaderDnaCard(dna = readerDna)
+            }
+
+            // 7b. Reading Rhythm Map (Early Bird vs Night Owl) & Library Budget
+            item(key = "reading_rhythm") {
+                ReadingRhythmCard(rhythm = rhythm)
+            }
+            item(key = "library_budget") {
+                LibraryBudgetCard(budget = budget)
+            }
+
+            // 8. Chronological Month-by-Month Finished Books Timeline
+            item(key = "reading_timeline") {
+                ReadingTimelineSection(
+                    groups = readingTimeline,
+                    onBookClick = onOpenBook,
+                )
+            }
         }
+    }
+
+    if (showTournamentDialog) {
+        BookTournamentDialog(
+            books = books,
+            onDismiss = { showTournamentDialog = false },
+            onOpenBook = onOpenBook,
+        )
+    }
+
+    if (showSimulatorDialog) {
+        FinishDateSimulatorDialog(
+            pagesPerHour = stats.pagesPerHour,
+            onDismiss = { showSimulatorDialog = false },
+        )
     }
 }

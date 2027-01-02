@@ -37,15 +37,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.auth.GoogleSignInButton
+import com.example.ui.components.NytheronBrandLogo
+import com.example.ui.components.StaggeredEntrance
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
@@ -88,49 +91,45 @@ fun AuthScreen(
         ) {
             Spacer(modifier = Modifier.height(12.dp))
 
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.size(104.dp),
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_nytheron_mark),
-                    contentDescription = "Nytheron Library kapağı",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp),
+            StaggeredEntrance(delayMillis = 40, offsetYDp = 14f) {
+                NytheronBrandLogo(
+                    size = 108.dp,
+                    cornerRadius = 26.dp,
+                    animatedSheen = true,
                 )
             }
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            Text(
-                text = "Nytheron Library",
-                style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center,
-            )
+            StaggeredEntrance(delayMillis = 120, offsetYDp = 14f) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Nytheron Library",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                    )
 
-            Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(MaterialTheme.colorScheme.secondary),
-            )
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.secondary),
+                    )
 
-            Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-            Text(
-                text = "Çevrimiçi kitap arşivi, kişisel raflar, alıntı defteri ve okuma istatistikleri.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+                    Text(
+                        text = "Çevrimiçi kitap arşivi, kişisel raflar, alıntı defteri ve okuma istatistikleri.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -138,21 +137,27 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FeatureRow(
-                    icon = Icons.Rounded.QrCodeScanner,
-                    title = "Kapsamlı Kitap Arama ve ISBN",
-                    subtitle = "Güncel baskı kapakları, dünya kataloğu, filtreleme ve barkod tarama",
-                )
-                FeatureRow(
-                    icon = Icons.Rounded.BookmarkAdded,
-                    title = "Raflar, Listeler ve Alıntı Defteri",
-                    subtitle = "Okuma durumu takibi, özel listeler, kelime defteri ve paylaşılabilir kartlar",
-                )
-                FeatureRow(
-                    icon = Icons.Rounded.RateReview,
-                    title = "Zamanlayıcı ve Okuma İstatistikleri",
-                    subtitle = "Günlük sayfa hedefi, okuma süresi kaydı, haftalık grafikler ve puanlama",
-                )
+                StaggeredEntrance(delayMillis = 180, offsetYDp = 16f) {
+                    FeatureRow(
+                        icon = Icons.Rounded.QrCodeScanner,
+                        title = "Kapsamlı Kitap Arama ve ISBN",
+                        subtitle = "Güncel baskı kapakları, dünya kataloğu, filtreleme ve barkod tarama",
+                    )
+                }
+                StaggeredEntrance(delayMillis = 240, offsetYDp = 16f) {
+                    FeatureRow(
+                        icon = Icons.Rounded.BookmarkAdded,
+                        title = "Raflar, Listeler ve Alıntı Defteri",
+                        subtitle = "Okuma durumu takibi, özel listeler, kelime defteri ve paylaşılabilir kartlar",
+                    )
+                }
+                StaggeredEntrance(delayMillis = 300, offsetYDp = 16f) {
+                    FeatureRow(
+                        icon = Icons.Rounded.RateReview,
+                        title = "Zamanlayıcı ve Okuma İstatistikleri",
+                        subtitle = "Günlük sayfa hedefi, okuma süresi kaydı, haftalık grafikler ve puanlama",
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))

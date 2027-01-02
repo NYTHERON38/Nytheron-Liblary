@@ -50,7 +50,7 @@ fun RecommendBookDialog(
         clubMembers.filter { it.userId != currentUserId && it.displayName.isNotBlank() }
     }
     var selectedTargetId by remember { mutableStateOf("all") }
-    var selectedTargetName by remember { mutableStateOf("Tüm Kulüp") }
+    var selectedTargetName by remember { mutableStateOf("Tüm Arkadaşlarım") }
     var message by remember { mutableStateOf("Bu kitabı mutlaka okumalısın, harika bir akışı var!") }
 
     AlertDialog(
@@ -95,9 +95,9 @@ fun RecommendBookDialog(
                         selected = selectedTargetId == "all",
                         onClick = {
                             selectedTargetId = "all"
-                            selectedTargetName = "Tüm Kulüp"
+                            selectedTargetName = "Tüm Arkadaşlarım"
                         },
-                        label = { Text("Tüm Kulüp") },
+                        label = { Text("Tüm Arkadaşlarım") },
                         modifier = Modifier.testTag("recommend_target_all"),
                     )
                     otherMembers.take(12).forEach { member ->

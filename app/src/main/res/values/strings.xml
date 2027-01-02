@@ -1,4 +1,20 @@
 <resources>
     <string name="app_name">Nytheron Library</string>
     <string name="widget_streak_description">Nytheron günlük okuma serini ve sayfa hedefini ana ekranda sade ve modern görünümle takip et.</string>
+    <string name="widget_quote_label">Günün Alıntısı</string>
+    <string name="widget_quote_description">Kendi, topluluk ve 156 klasik edebiyat alıntısını her gün kişiselleştirilmiş sırayla gösterir.</string>
+    <string name="widget_current_book_label">Şu An Okuduğum</string>
+    <string name="widget_current_book_description">Aktif kitabının başlığını, sayfa ilerlemesini ve yüzdesini ana ekranda canlı gösterir.</string>
+    <string name="widget_weekly_rank_label">Rütbe &amp; Haftalık Özet</string>
+    <string name="widget_weekly_rank_description">XP okur rütbeni, aylık sayfa toplamını ve son 7 günün okuma ritmini gösterir.</string>
+    <string name="widget_quick_log_label">Hızlı +Sayfa Gir</string>
+    <string name="widget_quick_log_description">Ana ekrandan tek dokunuşla günlük sayfa girişini açan kompakt araç.</string>
+    <string name="shortcut_checkin_short">Sayfa Gir</string>
+    <string name="shortcut_checkin_long">Günlük Sayfa Gir</string>
+    <string name="shortcut_timer_short">Odaklanma</string>
+    <string name="shortcut_timer_long">Odak Zamanlayıcısı</string>
+    <string name="shortcut_scanner_short">Barkod Tara</string>
+    <string name="shortcut_scanner_long">Kitap Barkodu Tara</string>
+    <string name="shortcut_quotes_short">Alıntılar</string>
+    <string name="shortcut_quotes_long">Alıntı Stüdyosu</string>
 </resources>

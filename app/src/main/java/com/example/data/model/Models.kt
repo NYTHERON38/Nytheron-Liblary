@@ -54,6 +54,7 @@ data class CatalogBook(
     val description: String? = null,
     val isbn: String? = null,
     val sourceLabel: String? = null,
+    val publisher: String? = null,
 )
 
 const val ADMIN_EMAIL: String = "omerfaruktopaloglu38@gmail.com"
@@ -75,10 +76,26 @@ data class UserProfile(
     val readingGoal: Long = 24L,
     val dailyPageGoal: Long = 25L,
     val dailyMinuteGoal: Long = 20L,
+    val weekendPageGoal: Long? = null,
+    val weekendMinuteGoal: Long? = null,
+    val pinnedTrophyId: String? = null,
+    val xpPoints: Long = 0L,
+    val rankTitle: String? = null,
+    val streakShieldsMonth: String? = null,
+    val streakShieldsUsed: Long = 0L,
+    val shieldedDates: List<String> = emptyList(),
+    val favoriteGenres: List<String> = emptyList(),
+    val onboardingCompleted: Boolean = false,
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    fun effectiveTodayPageGoal(): Int =
+        if (isTodayWeekend() && (weekendPageGoal ?: 0L) > 0L) weekendPageGoal!!.toInt() else dailyPageGoal.toInt().coerceAtLeast(1)
+
+    fun effectiveTodayMinuteGoal(): Int =
+        if (isTodayWeekend() && (weekendMinuteGoal ?: 0L) > 0L) weekendMinuteGoal!!.toInt() else dailyMinuteGoal.toInt().coerceAtLeast(1)
+}
 
 /**
  * Aggregated read-only snapshot of a reader's library for the Admin Panel.
@@ -90,6 +107,22 @@ data class AdminUserDetailData(
     val readingLists: List<ReadingList> = emptyList(),
     val quotes: List<BookQuote> = emptyList(),
     val sessions: List<ReadingSession> = emptyList(),
+)
+
+/**
+ * Firestore document: /bannedUsers/{userId}
+ * Managed strictly by the verified admin to suspend disruptive accounts server-side and client-side.
+ */
+@Keep
+@IgnoreExtraProperties
+data class BannedUser(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String? = null,
+    val reason: String = "",
+    val bannedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
 /**
@@ -112,6 +145,7 @@ data class UserBook(
     val status: String = ReadingStatus.WANT_TO_READ.key,
     val currentPage: Long = 0L,
     val rating: Long = 0L,
+    val ratingHalfSteps: Long = 0L,
     val pacingRating: Long = 0L,
     val plotRating: Long = 0L,
     val styleRating: Long = 0L,
@@ -123,11 +157,33 @@ data class UserBook(
     val favorite: Boolean = false,
     val notes: String? = null,
     val subjects: List<String> = emptyList(),
+    val moodTags: List<String> = emptyList(),
+    val customLocalCoverPath: String? = null,
+    val priceTry: Long? = null,
+    val characterNotes: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val readingStatus: ReadingStatus
         get() = ReadingStatus.fromKey(status)
+
+    /** 0..10 where 9 = 4.5 stars, 10 = 5.0 stars; transparently falls back to legacy 1..5 rating. */
+    val effectiveHalfSteps: Int
+        get() = when {
+            ratingHalfSteps > 0L -> ratingHalfSteps.toInt().coerceIn(1, 10)
+            rating > 0L -> rating.toInt().coerceIn(1, 5) * 2
+            else -> 0
+        }
+
+    val effectiveRating: Double
+        get() = effectiveHalfSteps / 2.0
+
+    val formattedRating: String
+        get() = when {
+            effectiveHalfSteps <= 0 -> "—"
+            effectiveHalfSteps % 2 == 0 -> "${effectiveHalfSteps / 2}"
+            else -> String.format(java.util.Locale.forLanguageTag("tr-TR"), "%.1f", effectiveRating)
+        }
 
     val progressFraction: Float
         get() {
@@ -301,15 +357,18 @@ enum class AppThemeMode(val key: String, val labelTr: String) {
 }
 
 enum class QuoteThemeKey(val key: String, val labelTr: String) {
-    FOREST("forest", "Nytheron"),
-    NIGHT("night", "Safir"),
-    PARCHMENT("parchment", "Buz"),
-    TERRACOTTA("terracotta", "Mercan"),
-    GOLD("gold", "İndigo");
+    FOREST("forest", "Zümrüt Kadife"),
+    NIGHT("night", "Gece Kobaltı"),
+    PARCHMENT("parchment", "Antik Parşömen"),
+    TERRACOTTA("terracotta", "Gün Batımı"),
+    GOLD("gold", "Altın Gece"),
+    AMOLED("amoled", "AMOLED Siyah"),
+    MINIMAL_IVORY("minimal_ivory", "Minimal Beyaz"),
+    BLUR_COVER("blur_cover", "Bulanık Kapak");
 
     companion object {
         fun fromKey(raw: String?): QuoteThemeKey =
-            entries.firstOrNull { it.key == raw } ?: FOREST
+            entries.firstOrNull { it.key == raw } ?: NIGHT
     }
 }
 
@@ -358,7 +417,18 @@ data class BookQuote(
     val bookAuthor: String = "",
     val text: String = "",
     val pageNumber: Long? = null,
-    val themeKey: String = QuoteThemeKey.FOREST.key,
+    val themeKey: String = QuoteThemeKey.NIGHT.key,
+    val highlightText: String? = null,
+    val highlightColorKey: String? = null,
+    val fontStyleKey: String? = null,
+    val alignmentKey: String? = null,
+    val personalNote: String? = null,
+    val tags: List<String> = emptyList(),
+    val isFavorite: Boolean = false,
+    val showCover: Boolean = true,
+    val showSignature: Boolean = true,
+    val coverUrl: String? = null,
+    val customBgPath: String? = null,
     @ServerTimestamp val createdAt: com.google.firebase.Timestamp? = null,
     @ServerTimestamp val updatedAt: com.google.firebase.Timestamp? = null,
 ) {
@@ -379,6 +449,8 @@ data class ReadingSession(
     val durationSeconds: Long = 0L,
     val pagesRead: Long = 0L,
     val sessionDate: String = "",
+    val sessionMood: String? = null,
+    val hourOfDay: Long? = null,
     @ServerTimestamp val createdAt: com.google.firebase.Timestamp? = null,
     @ServerTimestamp val updatedAt: com.google.firebase.Timestamp? = null,
 )
@@ -520,6 +592,7 @@ fun computeReadingStats(
     books: List<UserBook>,
     dailyPageGoal: Int = 1,
     dailyMinuteGoal: Int = 1,
+    shieldedDates: Set<String> = emptySet(),
 ): ReadingStatsSummary {
     val isoFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
     val dayLabelFormat = java.text.SimpleDateFormat("EEE", java.util.Locale.forLanguageTag("tr-TR"))
@@ -575,12 +648,13 @@ fun computeReadingStats(
         (pagesByDay[d] ?: 0) to (minutesByDay[d] ?: 0)
     }
 
-    // A day qualifies for the streak when the reader reaches either their daily page goal OR daily minute goal
+    // A day qualifies for the streak when the reader reaches their daily page/minute goal OR manually applied a Streak Shield
+    val validShields = shieldedDates.filter { it.length == 10 }.toSet()
     val qualifiedDates = allSessionDates.filter { d ->
         val p = pagesByDay[d] ?: 0
         val m = minutesByDay[d] ?: 0
         p >= safePageGoal || m >= safeMinuteGoal
-    }.toSet()
+    }.toSet() + validShields
 
     val todayKey = isoFormat.format(cal.time)
     val todayMinutes = minutesByDay[todayKey] ?: 0
@@ -799,9 +873,9 @@ fun computeAnnualReadingSummary(
     val totalMinutesRead = (filteredSessions.sumOf { it.durationSeconds } / 60L).toInt()
 
     val scopedStats = computeReadingStats(filteredSessions, filteredReadBooks)
-    val ratedBooks = filteredReadBooks.filter { it.rating > 0L }
+    val ratedBooks = filteredReadBooks.filter { it.effectiveHalfSteps > 0 }
     val avgRating = if (ratedBooks.isNotEmpty()) {
-        ratedBooks.map { it.rating.toDouble() }.average()
+        ratedBooks.map { it.effectiveRating }.average()
     } else 0.0
 
     val authorCounts = filteredReadBooks
@@ -825,7 +899,7 @@ fun computeAnnualReadingSummary(
     val topBook = filteredReadBooks
         .sortedWith(
             compareByDescending<UserBook> { it.favorite }
-                .thenByDescending { it.rating }
+                .thenByDescending { it.effectiveHalfSteps }
                 .thenByDescending { !it.coverUrl.isNullOrBlank() }
                 .thenByDescending { it.pageCount ?: 0L }
         )

@@ -64,6 +64,7 @@ import com.example.data.model.UserBook
 import com.example.ui.components.BookCoverImage
 import com.example.ui.components.EmptyShelfState
 import com.example.ui.components.ErrorRetryBanner
+import com.example.ui.components.NytheronBrandLogo
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.StarGold
@@ -87,10 +88,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.AutoStories
 import com.example.data.model.SearchFilters
 import com.example.data.model.SearchLanguageFilter
 import com.example.data.model.SearchSortOption
 import com.example.data.model.SearchYearFilter
+import com.example.data.model.TurkishPublisher
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -111,6 +114,8 @@ fun ExploreScreen(
     onToggleLanguageScope: () -> Unit = {},
     onSwitchToGlobalSearch: () -> Unit = {},
     onOpenManualAdd: (String) -> Unit = {},
+    onSelectPublisher: (TurkishPublisher) -> Unit = {},
+    onClearPublisher: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -144,21 +149,11 @@ fun ExploreScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(11.dp),
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(11.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Image(
-                                    painter = painterResource(R.drawable.ic_nytheron_mark),
-                                    contentDescription = "Nytheron Library",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(5.dp),
-                                )
-                            }
+                            NytheronBrandLogo(
+                                size = 40.dp,
+                                cornerRadius = 12.dp,
+                                animatedSheen = false,
+                            )
                             Text(
                                 text = "Keşfet",
                                 style = MaterialTheme.typography.displayMedium,
@@ -238,7 +233,9 @@ fun ExploreScreen(
                             onValueChange = onQueryChange,
                             placeholder = {
                                 Text(
-                                    "Kitap, yazar veya ISBN...",
+                                    text = uiState.activePublisher?.let {
+                                        "${it.shortName} içinde kitap veya yazar ara..."
+                                    } ?: "Kitap, yazar, yayınevi veya ISBN...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -363,7 +360,7 @@ fun ExploreScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(DefaultExploreCategories, key = { it.id }) { category ->
-                        val selected = !uiState.isSearchMode && uiState.selectedCategory.id == category.id
+                        val selected = !uiState.isSearchMode && uiState.activePublisher == null && uiState.selectedCategory.id == category.id
                         FilterChip(
                             selected = selected,
                             onClick = {
@@ -393,8 +390,137 @@ fun ExploreScreen(
                 }
             }
 
+            // Turkish Publishers Showcase Strip (İş Bankası, Pegasus, Epsilon, Ephesus)
+            item(key = "publishers_strip") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Yayınevleri Kataloğu",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                    LazyRow(
+                        modifier = Modifier.testTag("explore_publishers_strip"),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(TurkishPublisher.entries, key = { "pub_${it.id}" }) { publisher ->
+                            val selected = uiState.activePublisher == publisher
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier
+                                    .width(176.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        keyboard?.hide()
+                                        onSelectPublisher(publisher)
+                                    }
+                                    .testTag("publisher_card_${publisher.id}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoStories,
+                                            contentDescription = null,
+                                            tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = publisher.shortName,
+                                            fontFamily = LoraFontFamily,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = publisher.taglineTr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active Publisher Banner when browsing a publisher catalog
+            val activePub = uiState.activePublisher
+            if (activePub != null) {
+                item(key = "active_publisher_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(top = 12.dp)
+                            .testTag("active_publisher_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activePub.displayName,
+                                    fontFamily = LoraFontFamily,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    text = "Tüm katalogda arama yapabilir ve sayfa sayfa tüm kitapları yükleyebilirsin.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                            IconButton(
+                                onClick = onClearPublisher,
+                                modifier = Modifier.testTag("clear_active_publisher_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Yayınevi filtresini kapat",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // World authors (Turkish editions only) spotlight when browsing featured
-            if (!uiState.isSearchMode && uiState.selectedCategory.id == "featured" && uiState.worldSpotlight.isNotEmpty()) {
+            if (!uiState.isSearchMode && uiState.activePublisher == null && uiState.selectedCategory.id == "featured" && uiState.worldSpotlight.isNotEmpty()) {
                 item(key = "world_spotlight_header") {
                     Row(
                         modifier = Modifier
@@ -428,7 +554,7 @@ fun ExploreScreen(
             }
 
             // Turkish Literature horizontal spotlight when browsing featured
-            if (!uiState.isSearchMode && uiState.selectedCategory.id == "featured" && uiState.turkishSpotlight.isNotEmpty()) {
+            if (!uiState.isSearchMode && uiState.activePublisher == null && uiState.selectedCategory.id == "featured" && uiState.turkishSpotlight.isNotEmpty()) {
                 item(key = "spotlight_header") {
                     Row(
                         modifier = Modifier
@@ -472,9 +598,16 @@ fun ExploreScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (uiState.isSearchMode) "Arama Sonuçları" else uiState.selectedCategory.labelTr,
+                        text = when {
+                            uiState.activePublisher != null -> uiState.activePublisher.displayName
+                            uiState.isSearchMode -> "Arama Sonuçları"
+                            else -> uiState.selectedCategory.labelTr
+                        },
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (uiState.totalFound > 0 && !uiState.isLoading) {
                         Text(
@@ -979,16 +1112,19 @@ private fun ExploreBookRowCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (!book.sourceLabel.isNullOrBlank()) {
+                    val badgeLabel = book.publisher?.takeIf { it.isNotBlank() }
+                        ?: book.sourceLabel?.substringBefore(" • ")?.takeIf { it.isNotBlank() }
+                    if (badgeLabel != null) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
                             Text(
-                                text = book.sourceLabel.substringBefore(" • "),
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }

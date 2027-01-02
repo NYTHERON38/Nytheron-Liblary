@@ -113,6 +113,12 @@ class CatalogRepositoryTurkishTest {
 
         override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
             "{}".toResponseBody("application/json".toMediaType())
+
+        override suspend fun getBookByIsbnRaw(
+            bibkeys: String,
+            format: String,
+            jscmd: String,
+        ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
     }
 
     private val fakeAppleApi = object : AppleBooksApi {
@@ -271,6 +277,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
 
         val emptyAppleApi = object : AppleBooksApi {
@@ -377,6 +389,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
 
         val failingGoogleApi = object : GoogleBooksApi {
@@ -431,6 +449,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
         val emptyAppleApi = object : AppleBooksApi {
             override suspend fun searchBooks(
@@ -555,6 +579,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
 
         val emptyAppleApi = object : AppleBooksApi {
@@ -615,6 +645,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
 
         val emptyAppleApi = object : AppleBooksApi {
@@ -656,6 +692,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
 
         val appleApi = object : AppleBooksApi {
@@ -718,6 +760,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
         val emptyAppleApi = object : AppleBooksApi {
             override suspend fun searchBooks(
@@ -812,6 +860,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
         val emptyAppleApi = object : AppleBooksApi {
             override suspend fun searchBooks(
@@ -868,6 +922,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
         val emptyAppleApi = object : AppleBooksApi {
             override suspend fun searchBooks(
@@ -928,6 +988,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
         val emptyAppleApi = object : AppleBooksApi {
             override suspend fun searchBooks(
@@ -969,6 +1035,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
         val fakeAppleApi = object : AppleBooksApi {
             override suspend fun searchBooks(
@@ -1138,6 +1210,12 @@ class CatalogRepositoryTurkishTest {
 
             override suspend fun getWorkEditionsRaw(workId: String, limit: Int): ResponseBody =
                 "{}".toResponseBody("application/json".toMediaType())
+
+            override suspend fun getBookByIsbnRaw(
+                bibkeys: String,
+                format: String,
+                jscmd: String,
+            ): ResponseBody = "{}".toResponseBody("application/json".toMediaType())
         }
         val emptyApple = object : AppleBooksApi {
             override suspend fun searchBooks(

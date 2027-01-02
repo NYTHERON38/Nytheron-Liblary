@@ -59,16 +59,45 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.data.model.BookMoodTag
 import com.example.data.model.CatalogBook
+import com.example.data.model.ListColorKey
+import com.example.data.model.MONTHLY_STREAK_SHIELD_QUOTA
+import com.example.data.model.ReadingList
 import com.example.data.model.ReadingStatsSummary
 import com.example.data.model.ReadingStatus
 import com.example.data.model.StreakMilestone
+import com.example.data.model.StreakShieldStatus
 import com.example.data.model.UiState
 import com.example.data.model.UserBook
+import com.example.data.model.computeSeriesProgress
+import com.example.data.preferences.BookshelfStyle
+import com.example.ui.components.AnimatedEditorialProgressBar
 import com.example.ui.components.BookCoverImage
+import com.example.ui.components.BookPickerWheelDialog
+import com.example.ui.components.EditorialCardEntrance
 import com.example.ui.components.EmptyShelfState
 import com.example.ui.components.ErrorRetryBanner
+import com.example.ui.components.HalfStarBadgePill
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.StreakShieldRescueBanner
+import com.example.ui.components.VisualBookshelfRow
+import com.example.ui.components.editorialPressScale
+import com.example.ui.components.listAccentColor
 import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.StarGold
 
@@ -99,12 +128,33 @@ fun LibraryScreen(
     dailyMinuteGoal: Int = 20,
     onOpenDailyCheckIn: () -> Unit = {},
     onOpenAnalytics: () -> Unit = {},
+    streakShieldStatus: StreakShieldStatus? = null,
+    onUseStreakShield: (String) -> Unit = {},
+    isBookshelfView: Boolean = false,
+    onToggleBookshelfView: (Boolean) -> Unit = {},
+    onStartReadingBook: (CatalogBook) -> Unit = {},
+    bookshelfStyle: BookshelfStyle = BookshelfStyle.OAK_WOOD,
+    onChangeBookshelfStyle: (BookshelfStyle) -> Unit = {},
+    isRecoveringCovers: Boolean = false,
+    onRecoverMissingCovers: () -> Unit = {},
+    onQuickAddPages: ((UserBook, Int) -> Unit)? = null,
+    onOpenGlobalSearch: () -> Unit = {},
+    readingLists: List<ReadingList> = emptyList(),
+    onCreateReadingList: ((String, String, ListColorKey) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var selectedFilter by remember { mutableStateOf(ShelfFilter.ALL) }
+    var selectedCustomListId by remember { mutableStateOf<String?>(null) }
+    var selectedMoodKey by remember { mutableStateOf<String?>(null) }
     var filterQuery by remember { mutableStateOf("") }
+    var showBookWheelDialog by remember { mutableStateOf(false) }
+    var showCreateShelfDialog by remember { mutableStateOf(false) }
     val allShelfBooks = (booksState as? UiState.Success)?.data.orEmpty()
-    val filteredBooks by remember(allShelfBooks, selectedFilter, filterQuery) {
+    val seriesGroups = remember(allShelfBooks) { computeSeriesProgress(allShelfBooks) }
+    val activeCustomList = remember(readingLists, selectedCustomListId) {
+        selectedCustomListId?.let { id -> readingLists.firstOrNull { it.id == id } }
+    }
+    val filteredBooks by remember(allShelfBooks, selectedFilter, filterQuery, activeCustomList, selectedMoodKey) {
         derivedStateOf {
             val q = filterQuery.trim().lowercase()
             allShelfBooks.filter { book ->
@@ -115,10 +165,14 @@ fun LibraryScreen(
                     ShelfFilter.READ -> book.readingStatus == ReadingStatus.READ
                     ShelfFilter.FAVORITES -> book.favorite
                 }
+                val matchesCustomShelf = activeCustomList == null ||
+                    book.bookId in activeCustomList.bookIds ||
+                    book.id in activeCustomList.bookIds
+                val matchesMood = selectedMoodKey == null || selectedMoodKey in book.moodTags
                 val matchesQuery = q.isEmpty() ||
                     book.title.lowercase().contains(q) ||
                     book.author.lowercase().contains(q)
-                matchesFilter && matchesQuery
+                matchesFilter && matchesCustomShelf && matchesMood && matchesQuery
             }
         }
     }
@@ -162,6 +216,19 @@ fun LibraryScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Manuel Ekle", maxLines = 1)
                 }
+            }
+        }
+
+        // Manual Streak Shield Rescue Banner (shown if yesterday was missed & shields remain)
+        if (streakShieldStatus?.canRescueNow == true) {
+            item(key = "streak_shield_rescue") {
+                StreakShieldRescueBanner(
+                    status = streakShieldStatus,
+                    onUseShield = onUseStreakShield,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 10.dp),
+                )
             }
         }
 
@@ -230,27 +297,53 @@ fun LibraryScreen(
                                     )
                                 }
                             }
-                            if (nextTarget != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                ) {
-                                    Text(
-                                        text = "Hedef: ${nextTarget.days}g",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (nextTarget != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            text = "Hedef: ${nextTarget.days}g",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                                if (streakShieldStatus != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shield,
+                                                contentDescription = "Aylık Seri Kalkanı",
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                            Text(
+                                                text = "${streakShieldStatus.remainingShields}/$MONTHLY_STREAK_SHIELD_QUOTA",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(99.dp)),
+                        AnimatedEditorialProgressBar(
+                            progress = progress,
+                            height = 7.dp,
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         )
@@ -367,6 +460,39 @@ fun LibraryScreen(
                                 testTag = "library_quotes_shortcut",
                             )
                         }
+                        val readingCandidate = allBooks.firstOrNull { it.readingStatus == ReadingStatus.READING }
+                            ?: allBooks.firstOrNull()
+                        if (readingCandidate != null) {
+                            item(key = "sc_timer") {
+                                QuickShortcutPill(
+                                    icon = Icons.Rounded.Timer,
+                                    label = "Okuma Başlat",
+                                    onClick = { onStartTimer(readingCandidate.toCatalogBook()) },
+                                    testTag = "library_timer_shortcut",
+                                )
+                            }
+                        }
+                        item(key = "sc_global_search") {
+                            QuickShortcutPill(
+                                icon = Icons.Rounded.ManageSearch,
+                                label = "Hangi Kitaptaydı?",
+                                onClick = onOpenGlobalSearch,
+                                testTag = "library_global_search_shortcut",
+                            )
+                        }
+                        val missingCoverCount = allBooks.count {
+                            (it.coverUrl.isNullOrBlank() && it.customLocalCoverPath.isNullOrBlank()) || (it.pageCount ?: 0L) <= 0L
+                        }
+                        if (missingCoverCount > 0) {
+                            item(key = "sc_recover_covers") {
+                                QuickShortcutPill(
+                                    icon = Icons.Rounded.AutoFixHigh,
+                                    label = if (isRecoveringCovers) "Kapaklar Taranıyor..." else "Eksik Kapak Bul ($missingCoverCount)",
+                                    onClick = onRecoverMissingCovers,
+                                    testTag = "library_recover_covers_shortcut",
+                                )
+                            }
+                        }
                         item(key = "sc_vocab") {
                             QuickShortcutPill(
                                 icon = Icons.Rounded.Translate,
@@ -383,40 +509,214 @@ fun LibraryScreen(
                                 testTag = "library_wishlist_shortcut",
                             )
                         }
-                        val readingCandidate = allBooks.firstOrNull { it.readingStatus == ReadingStatus.READING }
-                            ?: allBooks.firstOrNull()
-                        if (readingCandidate != null) {
-                            item(key = "sc_timer") {
-                                QuickShortcutPill(
-                                    icon = Icons.Rounded.Timer,
-                                    label = "Okuma Başlat",
-                                    onClick = { onStartTimer(readingCandidate.toCatalogBook()) },
-                                    testTag = "library_timer_shortcut",
-                                )
+                        item(key = "sc_wheel") {
+                            QuickShortcutPill(
+                                icon = Icons.Rounded.Casino,
+                                label = "Ne Okusam?",
+                                onClick = { showBookWheelDialog = true },
+                                testTag = "library_wheel_shortcut",
+                            )
+                        }
+                    }
+                }
+
+                // Series Progress Strip (when user tracks at least 1 series)
+                if (seriesGroups.isNotEmpty()) {
+                    item(key = "series_progress_strip") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 4.dp),
+                        ) {
+                            Text(
+                                text = "Seri İlerlemen",
+                                fontFamily = LoraFontFamily,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(seriesGroups, key = { it.seriesName }) { group ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .width(210.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                (group.nextBook ?: group.books.firstOrNull())?.let {
+                                                    onBookClick(it.toCatalogBook())
+                                                }
+                                            },
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoStories,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = group.seriesName,
+                                                    fontFamily = LoraFontFamily,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            AnimatedEditorialProgressBar(
+                                                progress = group.progressFraction,
+                                                height = 6.dp,
+                                            )
+                                            Text(
+                                                text = if (group.nextBook != null) {
+                                                    "${group.completedCount}/${group.books.size} tamam • Sıradaki: ${group.nextBook.title}"
+                                                } else {
+                                                    "${group.completedCount}/${group.books.size} Seri Tamamlandı!"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                // Filter chips
+                // Filter chips + List / Visual Bookshelf view toggle
                 item(key = "filters") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        items(ShelfFilter.entries, key = { it.name }) { filter ->
-                            val selected = selectedFilter == filter
-                            FilterChip(
-                                selected = selected,
-                                onClick = { selectedFilter = filter },
-                                label = { Text(filter.labelTr) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                                modifier = Modifier.testTag("shelf_filter_${filter.name.lowercase()}"),
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(ShelfFilter.entries, key = { it.name }) { filter ->
+                                val selected = selectedFilter == filter
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { selectedFilter = filter },
+                                    label = { Text(filter.labelTr) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    ),
+                                    modifier = Modifier.testTag("shelf_filter_${filter.name.lowercase()}"),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onToggleBookshelfView(!isBookshelfView) },
+                            modifier = Modifier.testTag("library_view_mode_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = if (isBookshelfView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                                contentDescription = if (isBookshelfView) "Liste görünümüne geç" else "Görsel raf görünümüne geç",
+                                tint = MaterialTheme.colorScheme.primary,
                             )
+                        }
+                    }
+                }
+
+                // Custom Collection Shelves quick filter strip (Özel Koleksiyon Rafları)
+                if (readingLists.isNotEmpty() || onCreateReadingList != null) {
+                    item(key = "custom_shelves_strip") {
+                        LazyRow(
+                            modifier = Modifier.testTag("custom_shelves_strip"),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item(key = "custom_shelf_all") {
+                                FilterChip(
+                                    selected = selectedCustomListId == null,
+                                    onClick = { selectedCustomListId = null },
+                                    label = { Text("Tüm Raflar") },
+                                    modifier = Modifier.testTag("custom_shelf_all"),
+                                )
+                            }
+                            items(readingLists, key = { "cs_${it.id}" }) { list ->
+                                val selected = selectedCustomListId == list.id
+                                val accent = listAccentColor(list.color)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        selectedCustomListId = if (selected) null else list.id
+                                    },
+                                    label = { Text("${list.name} (${list.bookCount})") },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(if (selected) MaterialTheme.colorScheme.onSecondaryContainer else accent),
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("custom_shelf_${list.id}"),
+                                )
+                            }
+                            if (onCreateReadingList != null) {
+                                item(key = "custom_shelf_new") {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { showCreateShelfDialog = true },
+                                        label = { Text("+ Yeni Raf") },
+                                        modifier = Modifier.testTag("library_new_custom_shelf_chip"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Mood Tag filter strip (Ruh Haline Göre Filtrele)
+                if (allBooks.isNotEmpty()) {
+                    item(key = "mood_filter_strip") {
+                        LazyRow(
+                            modifier = Modifier.testTag("mood_filter_strip"),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(BookMoodTag.entries, key = { "mood_${it.key}" }) { mood ->
+                                val selected = selectedMoodKey == mood.key
+                                val count = allBooks.count { mood.key in it.moodTags }
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        selectedMoodKey = if (selected) null else mood.key
+                                    },
+                                    label = {
+                                        Text(
+                                            if (count > 0) "${mood.labelTr} ($count)" else mood.labelTr,
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    ),
+                                    modifier = Modifier.testTag("mood_filter_${mood.key}"),
+                                )
+                            }
                         }
                     }
                 }
@@ -463,18 +763,69 @@ fun LibraryScreen(
                             onAction = onGoExplore,
                         )
                     }
-                } else {
-                    items(filteredBooks, key = { it.bookId.ifBlank { it.id } }) { userBook ->
-                        ShelfBookCard(
-                            userBook = userBook,
-                            onClick = { onBookClick(userBook.toCatalogBook()) },
-                            onToggleFavorite = { onToggleFavorite(userBook.toCatalogBook()) },
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                } else if (isBookshelfView) {
+                    item(key = "bookshelf_style_picker") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(BookshelfStyle.entries, key = { it.key }) { style ->
+                                FilterChip(
+                                    selected = bookshelfStyle == style,
+                                    onClick = { onChangeBookshelfStyle(style) },
+                                    label = { Text(style.labelTr) },
+                                    modifier = Modifier.testTag("bookshelf_style_${style.key}"),
+                                )
+                            }
+                        }
+                    }
+                    val shelfRows = filteredBooks.chunked(3)
+                    items(shelfRows.indices.toList(), key = { idx -> "shelf_row_$idx" }) { idx ->
+                        VisualBookshelfRow(
+                            rowBooks = shelfRows[idx],
+                            onBookClick = onBookClick,
+                            bookshelfStyle = bookshelfStyle,
                         )
+                    }
+                } else {
+                    itemsIndexed(filteredBooks, key = { _, it -> it.bookId.ifBlank { it.id } }) { index, userBook ->
+                        EditorialCardEntrance(index = index) {
+                            ShelfBookCard(
+                                userBook = userBook,
+                                onClick = { onBookClick(userBook.toCatalogBook()) },
+                                onToggleFavorite = { onToggleFavorite(userBook.toCatalogBook()) },
+                                onQuickAddPages = onQuickAddPages?.let { cb -> { delta -> cb(userBook, delta) } },
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showBookWheelDialog) {
+        BookPickerWheelDialog(
+            books = allShelfBooks,
+            onDismiss = { showBookWheelDialog = false },
+            onOpenBook = onBookClick,
+            onStartReading = onStartReadingBook,
+        )
+    }
+
+    if (showCreateShelfDialog && onCreateReadingList != null) {
+        ReadingListEditorDialog(
+            title = "Yeni Özel Koleksiyon Rafı",
+            initialName = "",
+            initialDescription = "",
+            initialColor = ListColorKey.TERRACOTTA,
+            confirmLabel = "Oluştur",
+            onDismiss = { showCreateShelfDialog = false },
+            onConfirm = { name, desc, color ->
+                onCreateReadingList(name, desc, color)
+                showCreateShelfDialog = false
+            },
+        )
     }
 }
 
@@ -556,18 +907,30 @@ private fun ShelfBookCard(
     userBook: UserBook,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onQuickAddPages: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val cardInteraction = remember { MutableInteractionSource() }
+    val favScale by animateFloatAsState(
+        targetValue = if (userBook.favorite) 1.16f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "shelf_fav_scale",
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .editorialPressScale(cardInteraction)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = cardInteraction, indication = androidx.compose.material3.ripple(), onClick = onClick)
             .testTag("shelf_book_${userBook.bookId}"),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -576,6 +939,7 @@ private fun ShelfBookCard(
         ) {
             BookCoverImage(
                 coverUrl = userBook.coverUrl,
+                localCoverPath = userBook.customLocalCoverPath,
                 title = userBook.title,
                 modifier = Modifier
                     .width(64.dp)
@@ -605,23 +969,8 @@ private fun ShelfBookCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     StatusBadge(status = userBook.readingStatus)
-                    if (userBook.rating > 0) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = StarGold,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "${userBook.rating}/5",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                    if (userBook.effectiveHalfSteps > 0) {
+                        HalfStarBadgePill(formattedRating = userBook.formattedRating)
                     }
                     if (userBook.rereadCount > 0L) {
                         Text(
@@ -648,14 +997,12 @@ private fun ShelfBookCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        LinearProgressIndicator(
-                            progress = { userBook.progressFraction },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(99.dp)),
+                        AnimatedEditorialProgressBar(
+                            progress = userBook.progressFraction,
+                            height = 6.dp,
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.weight(1f),
                         )
                         Text(
                             text = "${userBook.currentPage}/${userBook.pageCount}",
@@ -673,8 +1020,35 @@ private fun ShelfBookCard(
                     imageVector = if (userBook.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = if (userBook.favorite) "Favorilerden çıkar" else "Favorilere ekle",
                     tint = if (userBook.favorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = favScale
+                        scaleY = favScale
+                    },
                 )
             }
+        }
+        if (userBook.readingStatus == ReadingStatus.READING && onQuickAddPages != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(5, 10, 25).forEach { delta ->
+                    FilledTonalButton(
+                        onClick = { onQuickAddPages(delta) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("quick_add_${delta}_${userBook.bookId}"),
+                    ) {
+                        Text("+$delta syf", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+            }
+        }
         }
     }
 }

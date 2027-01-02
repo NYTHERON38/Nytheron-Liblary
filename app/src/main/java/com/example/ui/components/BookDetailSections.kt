@@ -1,6 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -129,6 +133,14 @@ private fun SubRatingRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             for (star in 1..5) {
                 val filled = star <= value
+                val starScale by animateFloatAsState(
+                    targetValue = if (star == value && value > 0) 1.18f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "${tagPrefix}_pop_$star",
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -140,7 +152,12 @@ private fun SubRatingRow(
                         imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                         contentDescription = "$label $star yıldız",
                         tint = if (filled) StarGold else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                scaleX = starScale
+                                scaleY = starScale
+                            },
                     )
                 }
             }
@@ -628,9 +645,31 @@ fun PageReadingNotesCard(
     if (showAddDialog) {
         var noteText by remember { mutableStateOf("") }
         var pageText by remember { mutableStateOf(defaultPage?.takeIf { it > 0 }?.toString().orEmpty()) }
+        var voiceError by remember { mutableStateOf<String?>(null) }
+        val launchVoice = rememberVoiceDictationLauncher(
+            promptText = "Sayfa notunuzu söyleyin…",
+            onResult = { spoken ->
+                voiceError = null
+                noteText = if (noteText.isBlank()) spoken else "${noteText.trimEnd()} $spoken".take(2000)
+            },
+            onUnavailable = { msg -> voiceError = msg },
+        )
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("Sayfa Notu Ekle", fontFamily = LoraFontFamily) },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Sayfa Notu Ekle", fontFamily = LoraFontFamily)
+                    VoiceDictationIconButton(
+                        onClick = launchVoice,
+                        contentDescription = "Sayfa notunu sesle yazdır",
+                        modifier = Modifier.testTag("page_note_voice_button"),
+                    )
+                }
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -645,10 +684,18 @@ fun PageReadingNotesCard(
                         value = noteText,
                         onValueChange = { if (it.length <= 2000) noteText = it },
                         label = { Text("Notunuz *") },
+                        placeholder = { Text("Yazın veya sağ üstteki mikrofonla söyleyin…") },
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth().testTag("page_note_text_input"),
                     )
+                    if (!voiceError.isNullOrBlank()) {
+                        Text(
+                            text = voiceError.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             },
             confirmButton = {

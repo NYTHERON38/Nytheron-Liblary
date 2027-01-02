@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ReadingStatus
+import com.example.data.model.SessionMood
 import com.example.data.model.UserBook
 import com.example.ui.theme.LoraFontFamily
 
@@ -60,6 +61,7 @@ fun DailyCheckInDialog(
     currentStreak: Int,
     onDismiss: () -> Unit,
     onConfirm: (bookId: String, bookTitle: String, pagesRead: Int, minutesRead: Int) -> Unit,
+    onConfirmWithMood: ((bookId: String, bookTitle: String, pagesRead: Int, minutesRead: Int, moodKey: String?) -> Unit)? = null,
 ) {
     val activeBooks = remember(books) {
         val reading = books.filter { it.readingStatus == ReadingStatus.READING }
@@ -68,6 +70,7 @@ fun DailyCheckInDialog(
     var selectedBook by remember(activeBooks) { mutableStateOf(activeBooks.firstOrNull()) }
     var pagesText by remember { mutableStateOf(dailyPageGoal.coerceAtMost(50).toString()) }
     var minutesText by remember { mutableStateOf(dailyMinuteGoal.coerceAtMost(30).toString()) }
+    var selectedMood by remember { mutableStateOf<SessionMood?>(null) }
 
     val addedPages = pagesText.toIntOrNull()?.coerceIn(0, 2000) ?: 0
     val addedMinutes = minutesText.toIntOrNull()?.coerceIn(0, 600) ?: 0
@@ -263,6 +266,27 @@ fun DailyCheckInDialog(
                         }
                     }
                 }
+
+                // Optional Session Mood selector
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Bugünkü okuma hissin nasıldı?",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SessionMood.entries.forEach { mood ->
+                            FilterChip(
+                                selected = selectedMood == mood,
+                                onClick = { selectedMood = if (selectedMood == mood) null else mood },
+                                label = { Text(mood.labelTr) },
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -270,7 +294,11 @@ fun DailyCheckInDialog(
                 onClick = {
                     val bookId = selectedBook?.bookId?.ifBlank { selectedBook?.id } ?: "daily_reading_log"
                     val bookTitle = selectedBook?.title?.ifBlank { "Günlük Okuma" } ?: "Günlük Okuma"
-                    onConfirm(bookId, bookTitle, addedPages, addedMinutes)
+                    if (onConfirmWithMood != null) {
+                        onConfirmWithMood(bookId, bookTitle, addedPages, addedMinutes, selectedMood?.key)
+                    } else {
+                        onConfirm(bookId, bookTitle, addedPages, addedMinutes)
+                    }
                 },
                 enabled = addedPages > 0 || addedMinutes > 0,
                 modifier = Modifier.testTag("daily_checkin_save_button"),

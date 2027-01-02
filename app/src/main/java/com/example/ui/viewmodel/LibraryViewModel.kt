@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.LibraryRepository
+import com.example.data.model.BannedUser
 import com.example.data.model.BookQuote
 import com.example.data.model.BookRecommendation
 import com.example.data.model.BookReview
@@ -67,6 +68,14 @@ class LibraryViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading,
+        )
+
+    val myBanState: StateFlow<BannedUser?> = repository.observeMyBanStatus(currentUserId)
+        .catch { emit(null) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null,
         )
 
     val booksState: StateFlow<UiState<List<UserBook>>> = repository.observeUserBooks(currentUserId)
@@ -295,14 +304,20 @@ class LibraryViewModel(
         }
     }
 
-    fun setBookRating(book: CatalogBook, rating: Int) {
+    fun setBookRating(book: CatalogBook, rating: Int) =
+        setBookHalfStarRating(book, rating.coerceIn(0, 5) * 2)
+
+    fun setBookHalfStarRating(book: CatalogBook, halfSteps: Int) {
+        val safeHalf = halfSteps.coerceIn(0, 10)
         val existing = findUserBook(book.bookId)
         viewModelScope.launch {
-            repository.updateBookRating(book, rating, existing)
+            repository.updateBookHalfStarRating(book, safeHalf, existing)
                 .onSuccess {
-                    val text = if (rating > 0) "Puanınız kaydedildi: $rating/5" else "Puan kaldırıldı"
+                    val label = if (safeHalf % 2 == 0) "${safeHalf / 2}" else String.format(java.util.Locale.forLanguageTag("tr-TR"), "%.1f", safeHalf / 2.0)
+                    val text = if (safeHalf > 0) "Puanınız kaydedildi: $label/5" else "Puan kaldırıldı"
                     _messages.tryEmit(text)
-                    if (rating >= 1) {
+                    if (safeHalf >= 1) {
+                        val legacyRating = ((safeHalf + 1) / 2).coerceIn(1, 5)
                         repository.postClubActivity(
                             userName = currentReaderDisplayName(),
                             userPhotoUrl = currentReaderPhotoUrl(),
@@ -311,7 +326,7 @@ class LibraryViewModel(
                             bookTitle = book.title,
                             bookAuthor = book.author,
                             coverUrl = existing?.coverUrl ?: book.coverUrl,
-                            rating = rating,
+                            rating = legacyRating,
                         )
                     }
                 }
@@ -407,6 +422,12 @@ class LibraryViewModel(
         stats: ReadingStatsSummary,
         dailyPageGoal: Int,
         dailyMinuteGoal: Int,
+        inviteCode: String? = null,
+        readerPersona: String? = null,
+        topMoods: List<String> = emptyList(),
+        recentFinishedTitles: List<String> = emptyList(),
+        duelWins: Int = 0,
+        bingoCompletedCount: Int = 0,
     ) {
         viewModelScope.launch {
             repository.syncClubProfile(
@@ -415,6 +436,12 @@ class LibraryViewModel(
                 stats = stats,
                 dailyPageGoal = dailyPageGoal,
                 dailyMinuteGoal = dailyMinuteGoal,
+                inviteCode = inviteCode,
+                readerPersona = readerPersona,
+                topMoods = topMoods,
+                recentFinishedTitles = recentFinishedTitles,
+                duelWins = duelWins,
+                bingoCompletedCount = bingoCompletedCount,
             )
         }
     }
@@ -460,6 +487,18 @@ class LibraryViewModel(
                 }
                 .onFailure {
                     _messages.tryEmit("Öneri silinemedi.")
+                }
+        }
+    }
+
+    fun deleteClubActivity(activityId: String) {
+        viewModelScope.launch {
+            repository.deleteClubActivity(activityId)
+                .onSuccess {
+                    _messages.tryEmit("Kulüp paylaşımı silindi.")
+                }
+                .onFailure {
+                    _messages.tryEmit("Paylaşım silinemedi.")
                 }
         }
     }

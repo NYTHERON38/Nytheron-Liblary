@@ -96,14 +96,27 @@ import java.util.Locale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.example.data.model.AppThemeMode
+import com.example.data.model.MONTHLY_STREAK_SHIELD_QUOTA
+import com.example.data.model.ReaderDnaSummary
 import com.example.data.model.ReadingSession
+import com.example.data.model.StreakShieldStatus
+import com.example.data.model.computeReaderDna
 import com.example.data.model.computeReadingStats
+import com.example.data.model.computeReadingTrophies
+import com.example.data.model.computeXpAndRank
 import com.example.data.model.formatIsoDateTr
+import com.example.data.preferences.QuoteWidgetSourceMode
+import com.example.data.preferences.QuoteWidgetVisualStyle
 import com.example.data.preferences.ReminderSettings
 import com.example.notifications.ReadingReminderScheduler
+import com.example.ui.components.ReaderDnaCard
 import com.example.ui.components.ReadingStreakAndChartsSection
+import com.example.ui.components.ThemePaletteSelectorCard
+import com.example.ui.components.WidgetGalleryExpansionCard
+import com.example.ui.theme.AppThemePalette
 import com.example.ui.utils.ImportedCsvBook
 import com.example.ui.utils.LibraryCsvUtil
+import com.example.widget.NytheronQuoteWidgetProvider
 import com.example.widget.NytheronStreakWidgetProvider
 
 @Composable
@@ -139,6 +152,13 @@ fun ProfileScreen(
     onUpdateDisplayName: (String) -> Unit,
     onOpenBookFromReview: (CatalogBook) -> Unit,
     onSignOut: () -> Unit,
+    streakShieldStatus: StreakShieldStatus? = null,
+    themePalette: AppThemePalette = AppThemePalette.COBALT_PARCHMENT,
+    onThemePaletteChange: (AppThemePalette) -> Unit = {},
+    quoteWidgetSourceMode: QuoteWidgetSourceMode = QuoteWidgetSourceMode.MIXED,
+    quoteWidgetVisualStyle: QuoteWidgetVisualStyle = QuoteWidgetVisualStyle.MIDNIGHT_COBALT,
+    onChangeQuoteWidgetSourceMode: (QuoteWidgetSourceMode) -> Unit = {},
+    onChangeQuoteWidgetVisualStyle: (QuoteWidgetVisualStyle) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -191,9 +211,16 @@ fun ProfileScreen(
     val ratedBooks = books.filter { it.rating > 0L }
     val avgRating = if (ratedBooks.isNotEmpty()) ratedBooks.map { it.rating.toDouble() }.average() else 0.0
     val myReviews = (myReviewsState as? UiState.Success)?.data.orEmpty()
-    val statsSummary = remember(readingSessions, books, dailyPageGoal, dailyMinuteGoal) {
-        computeReadingStats(readingSessions, books, dailyPageGoal, dailyMinuteGoal)
+    val statsSummary = remember(readingSessions, books, dailyPageGoal, dailyMinuteGoal, streakShieldStatus) {
+        computeReadingStats(
+            sessions = readingSessions,
+            books = books,
+            dailyPageGoal = dailyPageGoal,
+            dailyMinuteGoal = dailyMinuteGoal,
+            shieldedDates = streakShieldStatus?.shieldedDates.orEmpty(),
+        )
     }
+    val readerDna: ReaderDnaSummary = remember(books) { computeReaderDna(books) }
 
     val goalFraction by animateFloatAsState(
         targetValue = (readBooks.size.toFloat() / annualGoal.toFloat()).coerceIn(0f, 1f),
@@ -279,6 +306,42 @@ fun ProfileScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        val xpInfo = remember(books, readingSessions, quotesCount, statsSummary.longestStreak) {
+                            computeXpAndRank(books, readingSessions, quotesCount, 0, 0, statsSummary.longestStreak)
+                        }
+                        val pinnedTrophy = remember(profile?.pinnedTrophyId, books, readingSessions, statsSummary.longestStreak) {
+                            val pid = profile?.pinnedTrophyId
+                            if (pid.isNullOrBlank()) null
+                            else computeReadingTrophies(books, readingSessions, emptyList(), 0, statsSummary.longestStreak)
+                                .firstOrNull { it.id == pid }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = Color(xpInfo.rank.badgeColorHex).copy(alpha = 0.16f),
+                            ) {
+                                Text(
+                                    text = "${xpInfo.rank.titleTr} • ${xpInfo.totalXp} XP",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(xpInfo.rank.badgeColorHex),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            if (pinnedTrophy != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = Color(pinnedTrophy.accentHex).copy(alpha = 0.16f),
+                                ) {
+                                    Text(
+                                        text = "★ ${pinnedTrophy.titleTr}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(pinnedTrophy.accentHex),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                     IconButton(onClick = { showNameDialog = true }) {
@@ -681,6 +744,34 @@ fun ProfileScreen(
                     .padding(horizontal = 20.dp)
                     .padding(top = 18.dp),
             )
+        }
+
+        // Reader DNA Persona Card + Monthly Shield Quota Info
+        item(key = "profile_reader_dna") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ReaderDnaCard(dna = readerDna)
+                if (streakShieldStatus != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Aylık Seri Kalkanı: ${streakShieldStatus.remainingShields}/$MONTHLY_STREAK_SHIELD_QUOTA kaldı (Her ay 5 kalkan yenilenir)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
         }
 
         // Quotes Notebook Card
@@ -1188,16 +1279,8 @@ fun ProfileScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color(0xFF0D1323),
-                                        Color(0xFF131C33),
-                                        Color(0xFF1B2542),
-                                    )
-                                )
-                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF1C1C1F))
                             .padding(16.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1295,7 +1378,135 @@ fun ProfileScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Ana Ekrana Widget Ekle", fontWeight = FontWeight.SemiBold)
+                        Text("Seri Widget'ını Ana Ekrana Ekle", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // 5-Palette Color Theme Selector
+        item(key = "theme_palette_selector") {
+            ThemePaletteSelectorCard(
+                selectedPalette = themePalette,
+                onSelectPalette = onThemePaletteChange,
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp),
+            )
+        }
+
+        // Expanded 5-Widget Gallery & Endless Quote Widget Preferences
+        item(key = "widget_gallery_expansion") {
+            WidgetGalleryExpansionCard(
+                quoteSourceMode = quoteWidgetSourceMode,
+                quoteVisualStyle = quoteWidgetVisualStyle,
+                onChangeQuoteSourceMode = onChangeQuoteWidgetSourceMode,
+                onChangeQuoteVisualStyle = onChangeQuoteWidgetVisualStyle,
+                onNotify = onNotify,
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp),
+            )
+        }
+
+        // Second Home Screen Widget: Quote of the Day
+        item(key = "quote_widget_card") {
+            val quotePreview = remember(quotesCount, quoteWidgetSourceMode, quoteWidgetVisualStyle) {
+                NytheronQuoteWidgetProvider.loadDailyQuoteSnapshot(context)
+            }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp)
+                    .testTag("profile_quote_widget_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FormatQuote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Günün Alıntısı Widget'ı",
+                                fontFamily = LoraFontFamily,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = "Kaydettiğin kitap alıntılarını her gün ana ekranında yenileyerek gösterir.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF1C1C1F))
+                            .padding(16.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "GÜNÜN ALINTISI",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF94A3B8),
+                            )
+                            Text(
+                                text = "“${quotePreview.text}”",
+                                fontFamily = LoraFontFamily,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFF8FAFC),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${quotePreview.bookTitle} — ${quotePreview.bookAuthor}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFFA5B4FC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            NytheronQuoteWidgetProvider.updateAllWidgets(context)
+                            val requested = NytheronQuoteWidgetProvider.requestPinWidget(context)
+                            onNotify(
+                                if (requested) {
+                                    "Günün Alıntısı widget'ı ekleme penceresi açıldı."
+                                } else {
+                                    "Ana ekrana basılı tut > Widget'lar > Nytheron Library > Günün Alıntısı yolunu izleyebilirsiniz."
+                                }
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_add_quote_widget_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Alıntı Widget'ını Ana Ekrana Ekle", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

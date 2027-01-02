@@ -12,6 +12,11 @@
         "readingGoal": { "type": "integer", "description": "Annual book reading goal (1-500)." },
         "dailyPageGoal": { "type": "integer", "description": "Optional daily page reading goal (1-1000)." },
         "dailyMinuteGoal": { "type": "integer", "description": "Optional daily reading duration goal in minutes (1-600)." },
+        "streakShieldsMonth": { "type": "string", "description": "Optional YYYY-MM month key for the monthly 5 streak shields quota." },
+        "streakShieldsUsed": { "type": "integer", "description": "Optional count of streak shields used in streakShieldsMonth (0-5)." },
+        "shieldedDates": { "type": "array", "description": "Optional list of up to 60 YYYY-MM-DD dates rescued manually with streak shields." },
+        "favoriteGenres": { "type": "array", "description": "Optional list of up to 12 favorite genres/moods chosen during onboarding." },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether the reader completed the first-launch setup wizard." },
         "lastActiveAt": { "type": "string", "format": "date-time", "description": "Optional last active server timestamp set via FieldValue.serverTimestamp()." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
@@ -20,7 +25,7 @@
     },
     "UserBook": {
       "title": "User Book Shelf Entry",
-      "description": "Tracks a book's reading status, progress, dates, re-reads, series, detailed sub-ratings, favorite flag, and private notes.",
+      "description": "Tracks a book's reading status, progress, dates, re-reads, series, detailed sub-ratings, mood tags, favorite flag, and private notes.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
@@ -46,6 +51,7 @@
         "favorite": { "type": "boolean", "description": "Whether marked as favorite." },
         "notes": { "type": "string", "description": "Optional private general reading notes." },
         "subjects": { "type": "array", "description": "Up to 10 subject tags." },
+        "moodTags": { "type": "array", "description": "Optional list of up to 5 book mood tag keys for Reader DNA." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -113,7 +119,7 @@
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
         "bookId": { "type": "string", "description": "Sanitized book identifier." },
         "bookTitle": { "type": "string", "description": "Book title." },
-        "durationSeconds": { "type": "integer", "description": "Duration in seconds (1-43200)." },
+        "durationSeconds": { "type": "integer", "description": "Duration in seconds (0-43200)." },
         "pagesRead": { "type": "integer", "description": "Number of pages read in this session (0-2000)." },
         "sessionDate": { "type": "string", "description": "Local YYYY-MM-DD date string for streak calculation." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
@@ -173,6 +179,20 @@
       },
       "required": ["userId", "title", "author", "priority", "purchased", "createdAt", "updatedAt"]
     },
+    "FriendConnection": {
+      "title": "Friend Connection",
+      "description": "Owner-private friend entry added via unique invite code (NYT-XXXX) for filtering the Reading Club.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID." },
+        "friendUid": { "type": "string", "description": "Added friend's UID matching document ID." },
+        "friendName": { "type": "string", "description": "Friend display name." },
+        "friendCode": { "type": "string", "description": "Optional friend invite code." },
+        "friendPhotoUrl": { "type": "string", "description": "Optional HTTPS avatar URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "friendUid", "friendName", "createdAt"]
+    },
     "CommunityBook": {
       "title": "CommunityBook",
       "description": "Shared reader-contributed catalog entry so missing Turkish books added by any reader become searchable for everyone (no PII).",
@@ -196,12 +216,13 @@
     },
     "ClubProfile": {
       "title": "ClubProfile",
-      "description": "Zero-PII reader card for the Reading Club friends list, streak badges, and monthly/yearly leaderboard.",
+      "description": "Zero-PII reader card for the Reading Club friends list, invite code lookup, Friend Profile view, Reader DNA, and leaderboard.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
         "photoUrl": { "type": "string" },
+        "inviteCode": { "type": "string", "description": "Unique short invite code like NYT-7K4M." },
         "currentStreakDays": { "type": "integer" },
         "longestStreakDays": { "type": "integer" },
         "monthlyPages": { "type": "integer" },
@@ -210,6 +231,11 @@
         "totalPagesRead": { "type": "integer" },
         "dailyPageGoal": { "type": "integer" },
         "dailyMinuteGoal": { "type": "integer" },
+        "readerPersona": { "type": "string", "description": "Derived Reader DNA title." },
+        "topMoods": { "type": "array", "description": "Up to 3 top mood keys." },
+        "recentFinishedTitles": { "type": "array", "description": "Up to 5 recent finished book title summaries for Friend Profile." },
+        "duelWins": { "type": "integer", "description": "Total 7-day reading duels won." },
+        "bingoCompletedCount": { "type": "integer", "description": "Completed monthly bingo lines/cards." },
         "visibility": { "type": "string", "enum": ["public"] },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -254,16 +280,200 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["fromUserId", "fromUserName", "toUserId", "toUserName", "bookId", "bookTitle", "bookAuthor", "message", "visibility", "createdAt"]
+    },
+    "BuddyRead": {
+      "title": "BuddyRead",
+      "description": "Shared 2-person buddy reading session with side-by-side page progress.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Exactly 2 participant UIDs." },
+        "creatorUid": { "type": "string" },
+        "partnerUid": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "partnerName": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "bookAuthor": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "pageCount": { "type": "integer" },
+        "creatorPage": { "type": "integer" },
+        "partnerPage": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "creatorUid", "partnerUid", "creatorName", "partnerName", "bookId", "bookTitle", "bookAuthor", "creatorPage", "partnerPage", "status", "createdAt", "updatedAt"]
+    },
+    "BuddyReadNote": {
+      "title": "BuddyReadNote",
+      "description": "Page-anchored spoiler-protected note inside a BuddyRead room.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Denormalized 2 participant UIDs matching parent room." },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "pageNumber": { "type": "integer" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "authorUid", "authorName", "pageNumber", "text", "createdAt"]
+    },
+    "ReadingDuel": {
+      "title": "ReadingDuel",
+      "description": "1v1 7-day friend reading duel tracking pages read during the duel window.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Exactly 2 participant UIDs." },
+        "challengerUid": { "type": "string" },
+        "challengerName": { "type": "string" },
+        "opponentUid": { "type": "string" },
+        "opponentName": { "type": "string" },
+        "startDateIso": { "type": "string" },
+        "endDateIso": { "type": "string" },
+        "challengerPages": { "type": "integer" },
+        "opponentPages": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "active", "completed", "declined"] },
+        "winnerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "challengerUid", "challengerName", "opponentUid", "opponentName", "startDateIso", "endDateIso", "challengerPages", "opponentPages", "status", "createdAt", "updatedAt"]
+    },
+    "ClubSpotlight": {
+      "title": "ClubSpotlight",
+      "description": "Admin-managed Club Book of the Month, announcement board, and shared monthly club page goal.",
+      "type": "object",
+      "properties": {
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "bookAuthor": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "announcementTitle": { "type": "string" },
+        "announcementBody": { "type": "string" },
+        "clubMonthlyPageGoal": { "type": "integer" },
+        "monthLabel": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookTitle", "bookAuthor", "announcementTitle", "announcementBody", "clubMonthlyPageGoal", "updatedByUid", "updatedAt"]
+    },
+    "ClubBookPoll": {
+      "title": "ClubBookPoll",
+      "description": "Admin-created Book of the Month poll where authenticated club members cast or change 1 vote.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "monthLabel": { "type": "string" },
+        "optionTitles": { "type": "array" },
+        "optionAuthors": { "type": "array" },
+        "votes": { "type": "object" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "optionTitles", "votes", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ClubMarathon": {
+      "title": "ClubMarathon",
+      "description": "Shared group reading marathon where every participant's pages contribute to a joint target.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "targetPages": { "type": "integer" },
+        "startDateIso": { "type": "string" },
+        "endDateIso": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "contributions": { "type": "object" },
+        "participantNames": { "type": "object" },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "targetPages", "startDateIso", "endDateIso", "creatorUid", "creatorName", "contributions", "status", "visibility", "createdAt", "updatedAt"]
+    },
+    "BlindBookPack": {
+      "title": "BlindBookPack",
+      "description": "Mystery 2-person gift book wrapped in mood clues and a hint until unwrapped by recipient.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "fromUserId": { "type": "string" },
+        "fromUserName": { "type": "string" },
+        "toUserId": { "type": "string" },
+        "toUserName": { "type": "string" },
+        "clueMoods": { "type": "array" },
+        "clueHint": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "bookAuthor": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "opened": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "fromUserId", "fromUserName", "toUserId", "toUserName", "clueMoods", "clueHint", "bookId", "bookTitle", "bookAuthor", "opened", "createdAt", "updatedAt"]
+    },
+    "ClubSharedQuote": {
+      "title": "ClubSharedQuote",
+      "description": "Community quote wall entry that also enriches the endless Quote of the Day Home Screen Widget pool.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "bookAuthor": { "type": "string" },
+        "text": { "type": "string" },
+        "themeKey": { "type": "string" },
+        "likedByUids": { "type": "array" },
+        "isOfficialCurated": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "bookId", "bookTitle", "bookAuthor", "text", "themeKey", "likedByUids", "visibility", "createdAt", "updatedAt"]
+    },
+    "ClubDiscussion": {
+      "title": "ClubDiscussion",
+      "description": "Admin-published weekly club discussion topic.",
+      "type": "object",
+      "properties": {
+        "questionTitle": { "type": "string" },
+        "questionPrompt": { "type": "string" },
+        "weekLabel": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["questionTitle", "questionPrompt", "weekLabel", "createdByUid", "status", "visibility", "createdAt", "updatedAt"]
+    },
+    "ClubDiscussionReply": {
+      "title": "ClubDiscussionReply",
+      "description": "Authenticated reader reply inside a weekly club discussion.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "text", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-only user profile and reading goals."
+      "description": "Owner-only user profile, reading goals, monthly streak shields, and onboarding preferences."
     },
     "/users/{userId}/books/{bookKey}": {
       "schema": { "$ref": "#/entities/UserBook" },
-      "description": "User's personal library shelf entries (read, reading, want_to_read)."
+      "description": "User's personal library shelf entries (read, reading, want_to_read) with mood tags."
     },
     "/users/{userId}/readingLists/{listId}": {
       "schema": { "$ref": "#/entities/ReadingList" },
@@ -289,6 +499,10 @@
       "schema": { "$ref": "#/entities/WishlistItem" },
       "description": "Books planned to buy with priority and budget tracking."
     },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendConnection" },
+      "description": "Owner-only friend list connected via invite codes."
+    },
     "/bookReviews/{reviewId}": {
       "schema": { "$ref": "#/entities/BookReview" },
       "description": "Community book reviews and ratings without PII."
@@ -299,7 +513,7 @@
     },
     "/clubProfiles/{userId}": {
       "schema": { "$ref": "#/entities/ClubProfile" },
-      "description": "Zero-PII public reader streak & leaderboard profiles for the Reading Club."
+      "description": "Zero-PII public reader streak, Reader DNA, invite code & leaderboard profiles."
     },
     "/clubActivities/{activityId}": {
       "schema": { "$ref": "#/entities/ClubActivity" },
@@ -308,6 +522,46 @@
     "/bookRecommendations/{recId}": {
       "schema": { "$ref": "#/entities/BookRecommendation" },
       "description": "Zero-PII friend book recommendations."
+    },
+    "/buddyReads/{buddyReadId}": {
+      "schema": { "$ref": "#/entities/BuddyRead" },
+      "description": "2-person buddy reading rooms."
+    },
+    "/buddyReads/{buddyReadId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/BuddyReadNote" },
+      "description": "Spoiler-protected page notes inside a buddy reading room."
+    },
+    "/readingDuels/{duelId}": {
+      "schema": { "$ref": "#/entities/ReadingDuel" },
+      "description": "1v1 7-day friend reading duels."
+    },
+    "/clubSpotlight/{docId}": {
+      "schema": { "$ref": "#/entities/ClubSpotlight" },
+      "description": "Admin-managed Book of the Month and club announcement board."
+    },
+    "/clubPolls/{pollId}": {
+      "schema": { "$ref": "#/entities/ClubBookPoll" },
+      "description": "Admin-created monthly book polls with member voting."
+    },
+    "/clubMarathons/{marathonId}": {
+      "schema": { "$ref": "#/entities/ClubMarathon" },
+      "description": "Group reading marathons with automatic member page contributions."
+    },
+    "/blindBookPacks/{packId}": {
+      "schema": { "$ref": "#/entities/BlindBookPack" },
+      "description": "2-person mystery blind book gift packs."
+    },
+    "/clubQuotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/ClubSharedQuote" },
+      "description": "Community quote wall and growing widget quote pool."
+    },
+    "/clubDiscussions/{discussionId}": {
+      "schema": { "$ref": "#/entities/ClubDiscussion" },
+      "description": "Admin-published weekly club discussion prompts."
+    },
+    "/clubDiscussions/{discussionId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/ClubDiscussionReply" },
+      "description": "Member replies to weekly club discussions."
     }
   }
 }

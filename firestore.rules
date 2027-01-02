@@ -19,12 +19,23 @@ service cloud.firestore {
     // Verified bootstrapped admin (email_verified == true blocks email spoofing; zero DB lookups so safe in allow list)
     function isAdmin() {
       return isSignedIn() &&
+             'email_verified' in request.auth.token &&
              request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
              request.auth.token.email == 'omerfaruktopaloglu38@gmail.com';
     }
 
     function isOwnerOrAdmin(userId) {
       return isOwner(userId) || isAdmin();
+    }
+
+    // Server-side ban enforcement (single document exists() check; used only on writes/single-doc gets, never on list)
+    function isNotBanned() {
+      return isSignedIn() && !exists(/databases/$(database)/documents/bannedUsers/$(request.auth.uid));
+    }
+
+    function canParticipateInClub() {
+      return isAdmin() || isNotBanned();
     }
 
     function isValidId(id) {
@@ -60,6 +71,14 @@ service cloud.firestore {
       );
     }
 
+    function isOptionalStringList(data, field, maxItems) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxItems &&
+        (data[field].size() == 0 || data[field][0] is string)
+      );
+    }
+
     // --- Validation Blueprints ---
     function isValidUserProfile(data) {
       return data.userId is string &&
@@ -74,6 +93,16 @@ service cloud.firestore {
              data.readingGoal <= 500 &&
              isOptionalIntRange(data, 'dailyPageGoal', 1, 1000) &&
              isOptionalIntRange(data, 'dailyMinuteGoal', 1, 600) &&
+             isOptionalIntRange(data, 'weekendPageGoal', 1, 1000) &&
+             isOptionalIntRange(data, 'weekendMinuteGoal', 1, 600) &&
+             isOptionalString(data, 'pinnedTrophyId', 64) &&
+             isOptionalIntRange(data, 'xpPoints', 0, 10000000) &&
+             isOptionalString(data, 'rankTitle', 64) &&
+             isOptionalString(data, 'streakShieldsMonth', 7) &&
+             isOptionalIntRange(data, 'streakShieldsUsed', 0, 5) &&
+             isOptionalStringList(data, 'shieldedDates', 60) &&
+             isOptionalStringList(data, 'favoriteGenres', 12) &&
+             (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
              (!('lastActiveAt' in data) || isValidTimestamp(data.lastActiveAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -92,6 +121,8 @@ service cloud.firestore {
              data.author.size() >= 1 &&
              data.author.size() <= 200 &&
              isOptionalString(data, 'coverUrl', 500) &&
+             isOptionalString(data, 'customLocalCoverPath', 500) &&
+             isOptionalIntRange(data, 'priceTry', 0, 100000) &&
              isOptionalString(data, 'isbn', 32) &&
              (!('manualEntry' in data) || data.manualEntry is bool) &&
              isOptionalIntRange(data, 'publishYear', 0, 2100) &&
@@ -100,6 +131,7 @@ service cloud.firestore {
              data.status in ['want_to_read', 'reading', 'read'] &&
              isOptionalIntRange(data, 'currentPage', 0, 20000) &&
              isOptionalIntRange(data, 'rating', 0, 5) &&
+             isOptionalIntRange(data, 'ratingHalfSteps', 0, 10) &&
              isOptionalIntRange(data, 'pacingRating', 0, 5) &&
              isOptionalIntRange(data, 'plotRating', 0, 5) &&
              isOptionalIntRange(data, 'styleRating', 0, 5) &&
@@ -110,7 +142,9 @@ service cloud.firestore {
              isOptionalIntRange(data, 'rereadCount', 0, 99) &&
              (!('favorite' in data) || data.favorite is bool) &&
              isOptionalString(data, 'notes', 2000) &&
-             (!('subjects' in data) || (data.subjects is list && data.subjects.size() <= 10 && (data.subjects.size() == 0 || data.subjects[0] is string))) &&
+             isOptionalStringList(data, 'subjects', 10) &&
+             isOptionalStringList(data, 'moodTags', 5) &&
+             isOptionalStringList(data, 'characterNotes', 30) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -177,7 +211,18 @@ service cloud.firestore {
              data.text.size() <= 1500 &&
              isOptionalIntRange(data, 'pageNumber', 0, 20000) &&
              data.themeKey is string &&
-             data.themeKey in ['forest', 'night', 'parchment', 'terracotta', 'gold'] &&
+             data.themeKey in ['forest', 'night', 'parchment', 'terracotta', 'gold', 'amoled', 'minimal_ivory', 'blur_cover'] &&
+             isOptionalString(data, 'highlightText', 500) &&
+             isOptionalString(data, 'highlightColorKey', 32) &&
+             isOptionalString(data, 'fontStyleKey', 32) &&
+             isOptionalString(data, 'alignmentKey', 16) &&
+             isOptionalString(data, 'personalNote', 600) &&
+             isOptionalStringList(data, 'tags', 6) &&
+             (!('isFavorite' in data) || data.isFavorite is bool) &&
+             (!('showCover' in data) || data.showCover is bool) &&
+             (!('showSignature' in data) || data.showSignature is bool) &&
+             isOptionalString(data, 'coverUrl', 500) &&
+             isOptionalString(data, 'customBgPath', 500) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -200,6 +245,8 @@ service cloud.firestore {
              data.sessionDate is string &&
              data.sessionDate.size() == 10 &&
              data.sessionDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             isOptionalString(data, 'sessionMood', 32) &&
+             isOptionalIntRange(data, 'hourOfDay', 0, 23) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -293,6 +340,7 @@ service cloud.firestore {
              data.displayName.size() <= 100 &&
              isOptionalString(data, 'photoUrl', 500) &&
              (!('photoUrl' in data) || data.photoUrl == null || data.photoUrl.matches('^https://.*')) &&
+             isOptionalString(data, 'inviteCode', 16) &&
              data.currentStreakDays is int &&
              data.currentStreakDays >= 0 &&
              data.currentStreakDays <= 10000 &&
@@ -313,6 +361,14 @@ service cloud.firestore {
              data.totalPagesRead <= 5000000 &&
              isOptionalIntRange(data, 'dailyPageGoal', 1, 1000) &&
              isOptionalIntRange(data, 'dailyMinuteGoal', 1, 600) &&
+             isOptionalString(data, 'readerPersona', 80) &&
+             isOptionalStringList(data, 'topMoods', 3) &&
+             isOptionalStringList(data, 'recentFinishedTitles', 5) &&
+             isOptionalIntRange(data, 'duelWins', 0, 10000) &&
+             isOptionalIntRange(data, 'bingoCompletedCount', 0, 1000) &&
+             isOptionalIntRange(data, 'xpPoints', 0, 10000000) &&
+             isOptionalString(data, 'rankTitle', 64) &&
+             isOptionalString(data, 'pinnedTrophyId', 64) &&
              data.visibility == 'public' &&
              isValidTimestamp(data.updatedAt);
     }
@@ -369,6 +425,167 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidFriendConnection(data, friendUid) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.friendUid is string &&
+             data.friendUid == friendUid &&
+             isValidId(data.friendUid) &&
+             data.friendUid != request.auth.uid &&
+             data.friendName is string &&
+             data.friendName.size() >= 1 &&
+             data.friendName.size() <= 100 &&
+             isOptionalString(data, 'friendCode', 16) &&
+             isOptionalString(data, 'friendPhotoUrl', 500) &&
+             (!('friendPhotoUrl' in data) || data.friendPhotoUrl == null || data.friendPhotoUrl.matches('^https://.*')) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFriendship(data) {
+      return data.memberUids is list &&
+             data.memberUids.size() == 2 &&
+             data.requesterUid is string &&
+             data.recipientUid is string &&
+             isValidId(data.requesterUid) &&
+             isValidId(data.recipientUid) &&
+             data.requesterUid != data.recipientUid &&
+             data.requesterUid in data.memberUids &&
+             data.recipientUid in data.memberUids &&
+             data.requesterName is string &&
+             data.requesterName.size() >= 1 &&
+             data.requesterName.size() <= 100 &&
+             isOptionalString(data, 'requesterCode', 16) &&
+             isOptionalString(data, 'requesterPhotoUrl', 500) &&
+             (!('requesterPhotoUrl' in data) || data.requesterPhotoUrl == null || data.requesterPhotoUrl.matches('^https://.*')) &&
+             data.recipientName is string &&
+             data.recipientName.size() >= 1 &&
+             data.recipientName.size() <= 100 &&
+             isOptionalString(data, 'recipientCode', 16) &&
+             isOptionalString(data, 'recipientPhotoUrl', 500) &&
+             (!('recipientPhotoUrl' in data) || data.recipientPhotoUrl == null || data.recipientPhotoUrl.matches('^https://.*')) &&
+             data.status is string &&
+             data.status in ['pending', 'accepted'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBuddyRead(data) {
+      return data.memberUids is list &&
+             data.memberUids.size() == 2 &&
+             data.creatorUid is string &&
+             data.partnerUid is string &&
+             isValidId(data.creatorUid) &&
+             isValidId(data.partnerUid) &&
+             data.creatorUid != data.partnerUid &&
+             data.creatorUid in data.memberUids &&
+             data.partnerUid in data.memberUids &&
+             data.creatorName is string &&
+             data.creatorName.size() >= 1 &&
+             data.creatorName.size() <= 100 &&
+             data.partnerName is string &&
+             data.partnerName.size() >= 1 &&
+             data.partnerName.size() <= 100 &&
+             data.bookId is string &&
+             isValidId(data.bookId) &&
+             data.bookTitle is string &&
+             data.bookTitle.size() >= 1 &&
+             data.bookTitle.size() <= 250 &&
+             data.bookAuthor is string &&
+             data.bookAuthor.size() >= 1 &&
+             data.bookAuthor.size() <= 200 &&
+             isOptionalString(data, 'coverUrl', 500) &&
+             (!('coverUrl' in data) || data.coverUrl == null || data.coverUrl.matches('^https://.*')) &&
+             isOptionalIntRange(data, 'pageCount', 0, 20000) &&
+             data.creatorPage is int &&
+             data.creatorPage >= 0 &&
+             data.creatorPage <= 20000 &&
+             data.partnerPage is int &&
+             data.partnerPage >= 0 &&
+             data.partnerPage <= 20000 &&
+             data.status is string &&
+             data.status in ['active', 'completed'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBuddyReadNote(data) {
+      return data.memberUids is list &&
+             data.memberUids.size() == 2 &&
+             request.auth.uid in data.memberUids &&
+             data.authorUid is string &&
+             data.authorUid == request.auth.uid &&
+             data.authorName is string &&
+             data.authorName.size() >= 1 &&
+             data.authorName.size() <= 100 &&
+             data.pageNumber is int &&
+             data.pageNumber >= 0 &&
+             data.pageNumber <= 20000 &&
+             data.text is string &&
+             data.text.size() >= 1 &&
+             data.text.size() <= 1000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidReadingDuel(data) {
+      return data.memberUids is list &&
+             data.memberUids.size() == 2 &&
+             data.challengerUid is string &&
+             data.opponentUid is string &&
+             isValidId(data.challengerUid) &&
+             isValidId(data.opponentUid) &&
+             data.challengerUid != data.opponentUid &&
+             data.challengerUid in data.memberUids &&
+             data.opponentUid in data.memberUids &&
+             data.challengerName is string &&
+             data.challengerName.size() >= 1 &&
+             data.challengerName.size() <= 100 &&
+             data.opponentName is string &&
+             data.opponentName.size() >= 1 &&
+             data.opponentName.size() <= 100 &&
+             data.startDateIso is string &&
+             data.startDateIso.size() == 10 &&
+             data.startDateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.endDateIso is string &&
+             data.endDateIso.size() == 10 &&
+             data.endDateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.challengerPages is int &&
+             data.challengerPages >= 0 &&
+             data.challengerPages <= 50000 &&
+             data.opponentPages is int &&
+             data.opponentPages >= 0 &&
+             data.opponentPages <= 50000 &&
+             data.status is string &&
+             data.status in ['pending', 'active', 'completed', 'declined'] &&
+             isOptionalString(data, 'winnerUid', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClubSpotlight(data) {
+      return isOptionalString(data, 'bookId', 128) &&
+             data.bookTitle is string &&
+             data.bookTitle.size() >= 1 &&
+             data.bookTitle.size() <= 250 &&
+             data.bookAuthor is string &&
+             data.bookAuthor.size() >= 1 &&
+             data.bookAuthor.size() <= 200 &&
+             isOptionalString(data, 'coverUrl', 500) &&
+             (!('coverUrl' in data) || data.coverUrl == null || data.coverUrl.matches('^https://.*')) &&
+             data.announcementTitle is string &&
+             data.announcementTitle.size() >= 1 &&
+             data.announcementTitle.size() <= 140 &&
+             data.announcementBody is string &&
+             data.announcementBody.size() >= 1 &&
+             data.announcementBody.size() <= 1000 &&
+             data.clubMonthlyPageGoal is int &&
+             data.clubMonthlyPageGoal >= 100 &&
+             data.clubMonthlyPageGoal <= 5000000 &&
+             isOptionalString(data, 'monthLabel', 40) &&
+             data.updatedByUid is string &&
+             data.updatedByUid == request.auth.uid &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- Collection Rules ---
 
     // 1. User Profile (strictly private to owner and read-only for verified admin)
@@ -379,7 +596,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'readingGoal', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'readingGoal', 'dailyPageGoal', 'dailyMinuteGoal', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'readingGoal', 'dailyPageGoal', 'dailyMinuteGoal', 'weekendPageGoal', 'weekendMinuteGoal', 'pinnedTrophyId', 'xpPoints', 'rankTitle', 'streakShieldsMonth', 'streakShieldsUsed', 'shieldedDates', 'favoriteGenres', 'onboardingCompleted', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -387,7 +604,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'readingGoal', 'dailyPageGoal', 'dailyMinuteGoal', 'lastActiveAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'readingGoal', 'dailyPageGoal', 'dailyMinuteGoal', 'weekendPageGoal', 'weekendMinuteGoal', 'pinnedTrophyId', 'xpPoints', 'rankTitle', 'streakShieldsMonth', 'streakShieldsUsed', 'shieldedDates', 'favoriteGenres', 'onboardingCompleted', 'lastActiveAt', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -399,7 +616,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(bookKey) &&
                          incoming().keys().hasAll(['userId', 'bookId', 'title', 'author', 'status', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'bookId', 'title', 'author', 'coverUrl', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bookId', 'title', 'author', 'coverUrl', 'customLocalCoverPath', 'priceTry', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'ratingHalfSteps', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'moodTags', 'characterNotes', 'createdAt', 'updatedAt']) &&
                          isValidUserBook(incoming(), bookKey);
 
         allow update: if isOwner(userId) &&
@@ -408,7 +625,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().bookId == existing().bookId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'coverUrl', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'coverUrl', 'customLocalCoverPath', 'priceTry', 'isbn', 'manualEntry', 'publishYear', 'pageCount', 'status', 'currentPage', 'rating', 'ratingHalfSteps', 'pacingRating', 'plotRating', 'styleRating', 'seriesName', 'seriesOrder', 'startedDate', 'finishedDate', 'rereadCount', 'favorite', 'notes', 'subjects', 'moodTags', 'characterNotes', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(bookKey);
       }
@@ -442,7 +659,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(quoteId) &&
                          incoming().keys().hasAll(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'text', 'themeKey', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'text', 'pageNumber', 'themeKey', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'text', 'pageNumber', 'themeKey', 'highlightText', 'highlightColorKey', 'fontStyleKey', 'alignmentKey', 'personalNote', 'tags', 'isFavorite', 'showCover', 'showSignature', 'coverUrl', 'customBgPath', 'createdAt', 'updatedAt']) &&
                          isValidBookQuote(incoming());
 
         allow update: if isOwner(userId) &&
@@ -451,7 +668,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().bookId == existing().bookId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'pageNumber', 'themeKey', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'pageNumber', 'themeKey', 'highlightText', 'highlightColorKey', 'fontStyleKey', 'alignmentKey', 'personalNote', 'tags', 'isFavorite', 'showCover', 'showSignature', 'coverUrl', 'customBgPath', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(quoteId);
       }
@@ -464,7 +681,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(sessionId) &&
                          incoming().keys().hasAll(['userId', 'bookId', 'bookTitle', 'durationSeconds', 'pagesRead', 'sessionDate', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'durationSeconds', 'pagesRead', 'sessionDate', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'durationSeconds', 'pagesRead', 'sessionDate', 'sessionMood', 'hourOfDay', 'createdAt', 'updatedAt']) &&
                          isValidReadingSession(incoming());
 
         allow update: if false;
@@ -534,6 +751,28 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(itemId);
       }
+
+      // 8b. Private Friend Connections (added via invite code)
+      match /friends/{friendUid} {
+        allow get: if isOwnerOrAdmin(userId) && isValidId(friendUid);
+        allow list: if isOwnerOrAdmin(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(friendUid) &&
+                         incoming().keys().hasAll(['userId', 'friendUid', 'friendName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'friendUid', 'friendName', 'friendCode', 'friendPhotoUrl', 'createdAt']) &&
+                         isValidFriendConnection(incoming(), friendUid);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(friendUid) &&
+                         isValidFriendConnection(incoming(), friendUid) &&
+                         incoming().userId == existing().userId &&
+                         incoming().friendUid == existing().friendUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['friendName', 'friendCode', 'friendPhotoUrl']);
+
+        allow delete: if isOwner(userId) && isValidId(friendUid);
+      }
     }
 
     // 9. Community Book Reviews (no PII stored; public visibility among signed-in readers)
@@ -541,14 +780,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(reviewId);
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'public');
 
-      allow create: if isSignedIn() &&
+      allow create: if canParticipateInClub() &&
                        isValidId(reviewId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'authorName', 'rating', 'comment', 'spoiler', 'visibility', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'bookId', 'bookTitle', 'bookAuthor', 'coverUrl', 'authorName', 'authorPhotoUrl', 'rating', 'comment', 'spoiler', 'visibility', 'createdAt', 'updatedAt']) &&
                        isValidBookReview(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if canParticipateInClub() &&
                        isValidId(reviewId) &&
                        isValidBookReview(incoming()) &&
                        existing().userId == request.auth.uid &&
@@ -557,7 +796,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'spoiler', 'authorName', 'authorPhotoUrl', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(reviewId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(reviewId) && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // 10. Shared Community Book Catalog (no PII; reader-contributed books searchable by all signed-in users)
@@ -565,14 +804,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(bookId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if isSignedIn() &&
+      allow create: if canParticipateInClub() &&
                        isValidId(bookId) &&
                        incoming().addedByUserId == request.auth.uid &&
                        incoming().keys().hasAll(['bookId', 'title', 'author', 'addedByUserId', 'visibility', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['bookId', 'title', 'author', 'coverUrl', 'pageCount', 'publishYear', 'isbn', 'description', 'sourceHost', 'addedByUserId', 'visibility', 'createdAt', 'updatedAt']) &&
                        isValidCommunityBook(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if canParticipateInClub() &&
                        isValidId(bookId) &&
                        (existing().addedByUserId == request.auth.uid || isAdmin()) &&
                        incoming().addedByUserId == existing().addedByUserId &&
@@ -584,7 +823,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(bookId) && (existing().addedByUserId == request.auth.uid || isAdmin());
     }
 
-    // 11. Reading Club Profiles (Zero-PII public reader streak & leaderboard cards)
+    // 11. Reading Club Profiles (Zero-PII public reader streak, Reader DNA & invite code cards)
     match /clubProfiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() && existing().visibility == 'public';
@@ -592,13 +831,13 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'currentStreakDays', 'longestStreakDays', 'monthlyPages', 'monthlyBooks', 'yearlyBooks', 'totalPagesRead', 'visibility', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'currentStreakDays', 'longestStreakDays', 'monthlyPages', 'monthlyBooks', 'yearlyBooks', 'totalPagesRead', 'dailyPageGoal', 'dailyMinuteGoal', 'visibility', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'inviteCode', 'currentStreakDays', 'longestStreakDays', 'monthlyPages', 'monthlyBooks', 'yearlyBooks', 'totalPagesRead', 'dailyPageGoal', 'dailyMinuteGoal', 'readerPersona', 'topMoods', 'recentFinishedTitles', 'duelWins', 'bingoCompletedCount', 'xpPoints', 'rankTitle', 'pinnedTrophyId', 'visibility', 'updatedAt']) &&
                        isValidClubProfile(incoming());
 
       allow update: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().userId == existing().userId &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'currentStreakDays', 'longestStreakDays', 'monthlyPages', 'monthlyBooks', 'yearlyBooks', 'totalPagesRead', 'dailyPageGoal', 'dailyMinuteGoal', 'visibility', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'inviteCode', 'currentStreakDays', 'longestStreakDays', 'monthlyPages', 'monthlyBooks', 'yearlyBooks', 'totalPagesRead', 'dailyPageGoal', 'dailyMinuteGoal', 'readerPersona', 'topMoods', 'recentFinishedTitles', 'duelWins', 'bingoCompletedCount', 'xpPoints', 'rankTitle', 'pinnedTrophyId', 'visibility', 'updatedAt']) &&
                        isValidClubProfile(incoming());
 
       allow delete: if isOwner(userId) || isAdmin();
@@ -609,7 +848,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(activityId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if isSignedIn() &&
+      allow create: if canParticipateInClub() &&
                        isValidId(activityId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'userName', 'activityType', 'visibility', 'createdAt']) &&
@@ -625,7 +864,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(recId);
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      allow create: if isSignedIn() &&
+      allow create: if canParticipateInClub() &&
                        isValidId(recId) &&
                        incoming().fromUserId == request.auth.uid &&
                        incoming().keys().hasAll(['fromUserId', 'fromUserName', 'toUserId', 'toUserName', 'bookId', 'bookTitle', 'bookAuthor', 'message', 'visibility', 'createdAt']) &&
@@ -634,6 +873,315 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(recId) && (existing().fromUserId == request.auth.uid || isAdmin());
+    }
+
+    // 14. Buddy Reads (2-person shared reading rooms with spoiler-protected notes)
+    match /buddyReads/{buddyReadId} {
+      allow get: if isSignedIn() && isValidId(buddyReadId) && (request.auth.uid in existing().memberUids || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAdmin());
+
+      allow create: if canParticipateInClub() &&
+                       isValidId(buddyReadId) &&
+                       incoming().creatorUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['memberUids', 'creatorUid', 'partnerUid', 'creatorName', 'partnerName', 'bookId', 'bookTitle', 'bookAuthor', 'creatorPage', 'partnerPage', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['memberUids', 'creatorUid', 'partnerUid', 'creatorName', 'partnerName', 'bookId', 'bookTitle', 'bookAuthor', 'coverUrl', 'pageCount', 'creatorPage', 'partnerPage', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidBuddyRead(incoming());
+
+      allow update: if canParticipateInClub() &&
+                       isValidId(buddyReadId) &&
+                       request.auth.uid in existing().memberUids &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().creatorUid == existing().creatorUid &&
+                       incoming().partnerUid == existing().partnerUid &&
+                       incoming().bookId == existing().bookId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['creatorPage', 'partnerPage', 'status', 'pageCount', 'updatedAt']) &&
+                       isValidBuddyRead(incoming());
+
+      allow delete: if isSignedIn() && isValidId(buddyReadId) && (request.auth.uid in existing().memberUids || isAdmin());
+
+      match /notes/{noteId} {
+        allow get: if isSignedIn() &&
+                      isValidId(noteId) &&
+                      (isAdmin() || (request.auth.uid in existing().memberUids &&
+                      request.auth.uid in get(/databases/$(database)/documents/buddyReads/$(buddyReadId)).data.memberUids));
+        allow list: if isSignedIn() &&
+                       (isAdmin() || (request.auth.uid in existing().memberUids &&
+                       request.auth.uid in get(/databases/$(database)/documents/buddyReads/$(buddyReadId)).data.memberUids));
+
+        allow create: if canParticipateInClub() &&
+                         isValidId(noteId) &&
+                         incoming().authorUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/buddyReads/$(buddyReadId)).data.memberUids &&
+                         incoming().keys().hasAll(['memberUids', 'authorUid', 'authorName', 'pageNumber', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['memberUids', 'authorUid', 'authorName', 'pageNumber', 'text', 'createdAt']) &&
+                         isValidBuddyReadNote(incoming());
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(noteId) && (existing().authorUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    // 15. 7-Day 1v1 Friend Reading Duels
+    match /readingDuels/{duelId} {
+      allow get: if isSignedIn() && isValidId(duelId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if canParticipateInClub() &&
+                       isValidId(duelId) &&
+                       incoming().challengerUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().status == 'pending' &&
+                       incoming().keys().hasAll(['memberUids', 'challengerUid', 'challengerName', 'opponentUid', 'opponentName', 'startDateIso', 'endDateIso', 'challengerPages', 'opponentPages', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['memberUids', 'challengerUid', 'challengerName', 'opponentUid', 'opponentName', 'startDateIso', 'endDateIso', 'challengerPages', 'opponentPages', 'status', 'winnerUid', 'createdAt', 'updatedAt']) &&
+                       isValidReadingDuel(incoming());
+
+      allow update: if canParticipateInClub() &&
+                       isValidId(duelId) &&
+                       request.auth.uid in existing().memberUids &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().challengerUid == existing().challengerUid &&
+                       incoming().opponentUid == existing().opponentUid &&
+                       incoming().startDateIso == existing().startDateIso &&
+                       incoming().endDateIso == existing().endDateIso &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['challengerPages', 'opponentPages', 'status', 'winnerUid', 'updatedAt']) &&
+                       isValidReadingDuel(incoming());
+
+      allow delete: if isSignedIn() && isValidId(duelId) && (request.auth.uid in existing().memberUids || isAdmin());
+    }
+
+    // 16. Admin-Managed Club Spotlight (Book of the Month & Announcements)
+    match /clubSpotlight/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isAdmin() &&
+                               isValidId(docId) &&
+                               incoming().keys().hasAll(['bookTitle', 'bookAuthor', 'announcementTitle', 'announcementBody', 'clubMonthlyPageGoal', 'updatedByUid', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['bookId', 'bookTitle', 'bookAuthor', 'coverUrl', 'announcementTitle', 'announcementBody', 'clubMonthlyPageGoal', 'monthLabel', 'updatedByUid', 'updatedAt']) &&
+                               isValidClubSpotlight(incoming());
+
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // 17. Admin-Created Club Book Polls (Members cast/change strictly their own 1 vote)
+    match /clubPolls/{pollId} {
+      allow get: if isSignedIn() && isValidId(pollId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(pollId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160 &&
+                       incoming().monthLabel is string && incoming().monthLabel.size() >= 1 && incoming().monthLabel.size() <= 40 &&
+                       incoming().optionTitles is list && incoming().optionTitles.size() >= 2 && incoming().optionTitles.size() <= 4 &&
+                       incoming().optionAuthors is list && incoming().optionAuthors.size() == incoming().optionTitles.size() &&
+                       incoming().votes is map &&
+                       incoming().status in ['open', 'closed'] &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if canParticipateInClub() && isValidId(pollId) && (
+                       (isAdmin() && incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt)) ||
+                       (existing().status == 'open' &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['votes', 'updatedAt']) &&
+                        incoming().votes is map &&
+                        incoming().votes.diff(existing().votes).affectedKeys().hasOnly([request.auth.uid]) &&
+                        incoming().votes[request.auth.uid] is int &&
+                        incoming().votes[request.auth.uid] >= 0 &&
+                        incoming().votes[request.auth.uid] < existing().optionTitles.size() &&
+                        isValidTimestamp(incoming().updatedAt))
+                     );
+
+      allow delete: if isAdmin() && isValidId(pollId);
+    }
+
+    // 18. Group Reading Marathons (Each member updates strictly their own contribution key)
+    match /clubMarathons/{marathonId} {
+      allow get: if isSignedIn() && isValidId(marathonId);
+      allow list: if isSignedIn() && existing().visibility == 'public';
+
+      allow create: if canParticipateInClub() &&
+                       isValidId(marathonId) &&
+                       incoming().creatorUid == request.auth.uid &&
+                       incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
+                       incoming().description is string && incoming().description.size() <= 400 &&
+                       incoming().targetPages is int && incoming().targetPages >= 50 && incoming().targetPages <= 500000 &&
+                       incoming().startDateIso is string && incoming().startDateIso.size() == 10 &&
+                       incoming().endDateIso is string && incoming().endDateIso.size() == 10 &&
+                       incoming().contributions is map &&
+                       incoming().participantNames is map &&
+                       incoming().status in ['active', 'completed'] &&
+                       incoming().visibility == 'public' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if canParticipateInClub() && isValidId(marathonId) && (
+                       ((existing().creatorUid == request.auth.uid || isAdmin()) &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'targetPages', 'updatedAt']) &&
+                        isValidTimestamp(incoming().updatedAt)) ||
+                       (existing().status == 'active' &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['contributions', 'participantNames', 'updatedAt']) &&
+                        incoming().contributions is map &&
+                        incoming().participantNames is map &&
+                        incoming().contributions.diff(existing().contributions).affectedKeys().hasOnly([request.auth.uid]) &&
+                        incoming().participantNames.diff(existing().participantNames).affectedKeys().hasOnly([request.auth.uid]) &&
+                        incoming().contributions[request.auth.uid] is int &&
+                        incoming().contributions[request.auth.uid] >= 0 &&
+                        incoming().contributions[request.auth.uid] <= 50000 &&
+                        isValidTimestamp(incoming().updatedAt))
+                     );
+
+      allow delete: if isSignedIn() && isValidId(marathonId) && (existing().creatorUid == request.auth.uid || isAdmin());
+    }
+
+    // 19. Blind Date Book Packs (Strictly 2 participants; only recipient unwraps)
+    match /blindBookPacks/{packId} {
+      allow get: if isSignedIn() && isValidId(packId) && (request.auth.uid in existing().memberUids || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAdmin());
+
+      allow create: if canParticipateInClub() &&
+                       isValidId(packId) &&
+                       incoming().memberUids is list && incoming().memberUids.size() == 2 &&
+                       incoming().fromUserId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().toUserId in incoming().memberUids &&
+                       incoming().fromUserId != incoming().toUserId &&
+                       incoming().clueMoods is list && incoming().clueMoods.size() >= 1 && incoming().clueMoods.size() <= 4 &&
+                       incoming().clueHint is string && incoming().clueHint.size() >= 1 && incoming().clueHint.size() <= 300 &&
+                       incoming().bookTitle is string && incoming().bookTitle.size() >= 1 && incoming().bookTitle.size() <= 250 &&
+                       incoming().bookAuthor is string && incoming().bookAuthor.size() >= 1 && incoming().bookAuthor.size() <= 200 &&
+                       incoming().opened == false &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if canParticipateInClub() &&
+                       isValidId(packId) &&
+                       existing().toUserId == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['opened', 'updatedAt']) &&
+                       incoming().opened == true &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isSignedIn() && isValidId(packId) && (request.auth.uid in existing().memberUids || isAdmin());
+    }
+
+    // 20. Growing Community Quote Wall (Powers the endless Quote Widget & Weekly Quote Feed)
+    match /clubQuotes/{quoteId} {
+      allow get: if isSignedIn() && isValidId(quoteId);
+      allow list: if isSignedIn() && existing().visibility == 'public';
+
+      allow create: if canParticipateInClub() &&
+                       isValidId(quoteId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 100 &&
+                       incoming().bookTitle is string && incoming().bookTitle.size() >= 1 && incoming().bookTitle.size() <= 250 &&
+                       incoming().bookAuthor is string && incoming().bookAuthor.size() >= 1 && incoming().bookAuthor.size() <= 200 &&
+                       incoming().text is string && incoming().text.size() >= 3 && incoming().text.size() <= 1200 &&
+                       incoming().likedByUids is list && incoming().likedByUids.size() <= 500 &&
+                       (!('isOfficialCurated' in incoming()) || incoming().isOfficialCurated == false || isAdmin()) &&
+                       incoming().visibility == 'public' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if canParticipateInClub() && isValidId(quoteId) && (
+                       (incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'updatedAt']) &&
+                        incoming().likedByUids is list && incoming().likedByUids.size() <= 500 &&
+                        isValidTimestamp(incoming().updatedAt)) ||
+                       ((existing().userId == request.auth.uid || isAdmin()) &&
+                        incoming().userId == existing().userId &&
+                        incoming().createdAt == existing().createdAt &&
+                        isValidTimestamp(incoming().updatedAt))
+                     );
+
+      allow delete: if isSignedIn() && isValidId(quoteId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 21. Admin-Managed Weekly Club Discussions & Member Replies
+    match /clubDiscussions/{discussionId} {
+      allow get: if isSignedIn() && isValidId(discussionId);
+      allow list: if isSignedIn() && existing().visibility == 'public';
+
+      allow create, update: if isAdmin() &&
+                               isValidId(discussionId) &&
+                               incoming().createdByUid == request.auth.uid &&
+                               incoming().questionTitle is string && incoming().questionTitle.size() >= 1 && incoming().questionTitle.size() <= 180 &&
+                               incoming().questionPrompt is string && incoming().questionPrompt.size() <= 800 &&
+                               incoming().status in ['open', 'closed'] &&
+                               incoming().visibility == 'public' &&
+                               isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isAdmin() && isValidId(discussionId);
+
+      match /replies/{replyId} {
+        allow get: if isSignedIn() && isValidId(replyId);
+        allow list: if isSignedIn();
+
+        allow create: if canParticipateInClub() &&
+                         isValidId(replyId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 100 &&
+                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 800 &&
+                         isValidTimestamp(incoming().createdAt);
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(replyId) && (existing().userId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // 22. Mutual Friendships & Opt-In Friend Requests (strictly private to the 2 members)
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() && isValidId(pairId) && (request.auth.uid in existing().memberUids || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAdmin());
+
+      allow create: if canParticipateInClub() &&
+                       isValidId(pairId) &&
+                       incoming().requesterUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().status == 'pending' &&
+                       incoming().keys().hasAll(['memberUids', 'requesterUid', 'requesterName', 'recipientUid', 'recipientName', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['memberUids', 'requesterUid', 'requesterName', 'requesterCode', 'requesterPhotoUrl', 'recipientUid', 'recipientName', 'recipientCode', 'recipientPhotoUrl', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidFriendship(incoming());
+
+      allow update: if canParticipateInClub() &&
+                       isValidId(pairId) &&
+                       existing().recipientUid == request.auth.uid &&
+                       existing().status == 'pending' &&
+                       incoming().status == 'accepted' &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().requesterUid == existing().requesterUid &&
+                       incoming().recipientUid == existing().recipientUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       isValidFriendship(incoming());
+
+      allow delete: if isSignedIn() && isValidId(pairId) && (request.auth.uid in existing().memberUids || isAdmin());
+    }
+
+    // 23. Admin-Managed Banned Users Registry (user can read own ban status; only admin can list/ban/unban; admin cannot self-ban)
+    match /bannedUsers/{userId} {
+      allow get: if isOwnerOrAdmin(userId) && isValidId(userId);
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin() &&
+                               isValidId(userId) &&
+                               userId != request.auth.uid &&
+                               incoming().keys().hasAll(['userId', 'displayName', 'reason', 'bannedByUid', 'createdAt']) &&
+                               incoming().keys().hasOnly(['userId', 'displayName', 'email', 'reason', 'bannedByUid', 'createdAt']) &&
+                               incoming().userId == userId &&
+                               incoming().bannedByUid == request.auth.uid &&
+                               incoming().displayName is string &&
+                               incoming().displayName.size() >= 1 &&
+                               incoming().displayName.size() <= 100 &&
+                               isOptionalString(incoming(), 'email', 150) &&
+                               incoming().reason is string &&
+                               incoming().reason.size() >= 1 &&
+                               incoming().reason.size() <= 500 &&
+                               isValidTimestamp(incoming().createdAt);
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
   }
 }

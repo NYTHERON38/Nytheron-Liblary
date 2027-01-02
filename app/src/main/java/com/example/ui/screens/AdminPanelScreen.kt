@@ -60,14 +60,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.HowToVote
+import androidx.compose.material3.Button
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.data.model.AdminUserDetailData
+import com.example.data.model.BannedUser
 import com.example.data.model.BookQuote
 import com.example.data.model.CatalogBook
+import com.example.data.model.ClubSpotlight
 import com.example.data.model.ReadingList
 import com.example.data.model.ReadingStatus
 import com.example.data.model.UserBook
 import com.example.data.model.UserProfile
 import com.example.data.model.WishlistItem
+import com.example.data.model.isAdminEmail
+import com.example.ui.components.AdminUserModerationCard
 import com.example.ui.components.BookCoverImage
 import com.example.ui.theme.LoraFontFamily
 import com.example.ui.theme.StarGold
@@ -98,6 +108,20 @@ fun AdminPanelScreen(
     onClearSelectedUser: () -> Unit,
     onRefreshSelectedUser: () -> Unit,
     onOpenBook: (CatalogBook) -> Unit,
+    currentSpotlight: ClubSpotlight? = null,
+    onPublishSpotlight: (
+        bookTitle: String,
+        bookAuthor: String,
+        coverUrl: String?,
+        announcementTitle: String,
+        announcementBody: String,
+        clubMonthlyPageGoal: Int,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onCreatePoll: (title: String, monthLabel: String, options: List<Pair<String, String>>) -> Unit = { _, _, _ -> },
+    onCreateDiscussion: (questionTitle: String, questionPrompt: String, weekLabel: String) -> Unit = { _, _, _ -> },
+    onPublishOfficialQuote: (text: String, bookTitle: String, bookAuthor: String) -> Unit = { _, _, _ -> },
+    onBanUser: (profile: UserProfile, reason: String) -> Unit = { _, _ -> },
+    onUnbanUser: (profile: UserProfile) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val selectedProfile = uiState.selectedUserProfile
@@ -171,17 +195,27 @@ fun AdminPanelScreen(
         )
 
         if (selectedProfile != null) {
+            val selectedUid = selectedProfile.userId.ifBlank { selectedProfile.id }
             AdminUserDetailContent(
                 profile = selectedProfile,
                 detail = uiState.selectedUserDetail,
+                banInfo = uiState.bannedUsers[selectedUid],
+                isModerating = uiState.isModerating,
                 isLoading = uiState.isLoadingDetail,
                 error = uiState.detailError,
                 onRetry = onRefreshSelectedUser,
                 onOpenBook = onOpenBook,
+                onBanUser = { reason -> onBanUser(selectedProfile, reason) },
+                onUnbanUser = { onUnbanUser(selectedProfile) },
             )
         } else {
             AdminUserListContent(
                 uiState = uiState,
+                currentSpotlight = currentSpotlight,
+                onPublishSpotlight = onPublishSpotlight,
+                onCreatePoll = onCreatePoll,
+                onCreateDiscussion = onCreateDiscussion,
+                onPublishOfficialQuote = onPublishOfficialQuote,
                 onSearchQueryChange = onSearchQueryChange,
                 onSelectUser = onSelectUser,
                 onRetry = onRefreshUsers,
@@ -193,19 +227,25 @@ fun AdminPanelScreen(
 @Composable
 private fun AdminUserListContent(
     uiState: AdminUiState,
+    currentSpotlight: ClubSpotlight?,
+    onPublishSpotlight: (String, String, String?, String, String, Int) -> Unit,
+    onCreatePoll: (String, String, List<Pair<String, String>>) -> Unit,
+    onCreateDiscussion: (String, String, String) -> Unit,
+    onPublishOfficialQuote: (String, String, String) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectUser: (UserProfile) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val filteredUsers = remember(uiState.users, uiState.searchQuery) {
+    var showBannedOnly by remember { mutableStateOf(false) }
+    val filteredUsers = remember(uiState.users, uiState.searchQuery, uiState.bannedUsers, showBannedOnly) {
         val q = uiState.searchQuery.trim().lowercase(Locale.forLanguageTag("tr-TR"))
-        if (q.isEmpty()) {
-            uiState.users
-        } else {
-            uiState.users.filter { user ->
+        uiState.users.filter { user ->
+            val uid = user.userId.ifBlank { user.id }
+            val matchesBan = !showBannedOnly || uiState.bannedUsers.containsKey(uid)
+            val matchesQuery = q.isEmpty() ||
                 user.displayName.lowercase(Locale.forLanguageTag("tr-TR")).contains(q) ||
-                    user.email.orEmpty().lowercase(Locale.ROOT).contains(q)
-            }
+                user.email.orEmpty().lowercase(Locale.ROOT).contains(q)
+            matchesBan && matchesQuery
         }
     }
 
@@ -258,28 +298,61 @@ private fun AdminUserListContent(
             }
         }
 
-        // Search filter
-        item(key = "admin_search") {
-            OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("İsim veya e-posta ile kullanıcı ara…") },
-                leadingIcon = {
-                    Icon(Icons.Rounded.Search, contentDescription = null)
-                },
-                trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "Temizle")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_user_search_input"),
+        // Admin-only Club Book of the Month & Announcements Publisher
+        item(key = "admin_spotlight_publisher") {
+            AdminSpotlightEditorCard(
+                currentSpotlight = currentSpotlight,
+                onPublish = onPublishSpotlight,
             )
+        }
+
+        // Admin-only Club Events (Polls, Weekly Discussion, Official Widget Quote)
+        item(key = "admin_club_events_publisher") {
+            AdminClubEventsEditorCard(
+                onCreatePoll = onCreatePoll,
+                onCreateDiscussion = onCreateDiscussion,
+                onPublishOfficialQuote = onPublishOfficialQuote,
+            )
+        }
+
+        // Search filter + Banned filter chips
+        item(key = "admin_search") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = { Text("İsim veya e-posta ile kullanıcı ara…") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Temizle")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_user_search_input"),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !showBannedOnly,
+                        onClick = { showBannedOnly = false },
+                        label = { Text("Tümü (${uiState.users.size})") },
+                        modifier = Modifier.testTag("admin_filter_all_users"),
+                    )
+                    FilterChip(
+                        selected = showBannedOnly,
+                        onClick = { showBannedOnly = true },
+                        label = { Text("Banlılar (${uiState.bannedUsers.size})") },
+                        modifier = Modifier.testTag("admin_filter_banned_users"),
+                    )
+                }
+            }
         }
 
         when {
@@ -356,8 +429,10 @@ private fun AdminUserListContent(
                     items = filteredUsers,
                     key = { it.userId.ifBlank { it.id } },
                 ) { user ->
+                    val uid = user.userId.ifBlank { user.id }
                     AdminUserRowCard(
                         profile = user,
+                        isBanned = uiState.bannedUsers.containsKey(uid),
                         onClick = { onSelectUser(user) },
                     )
                 }
@@ -369,6 +444,7 @@ private fun AdminUserListContent(
 @Composable
 private fun AdminUserRowCard(
     profile: UserProfile,
+    isBanned: Boolean = false,
     onClick: () -> Unit,
 ) {
     val uid = profile.userId.ifBlank { profile.id }
@@ -417,14 +493,34 @@ private fun AdminUserRowCard(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = name,
-                    fontFamily = LoraFontFamily,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = name,
+                        fontFamily = LoraFontFamily,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isBanned) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.testTag("admin_banned_badge_$uid"),
+                        ) {
+                            Text(
+                                text = "Banlı",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 if (!profile.email.isNullOrBlank()) {
                     Text(
                         text = profile.email,
@@ -460,10 +556,14 @@ private fun AdminUserRowCard(
 private fun AdminUserDetailContent(
     profile: UserProfile,
     detail: AdminUserDetailData?,
+    banInfo: BannedUser?,
+    isModerating: Boolean,
     isLoading: Boolean,
     error: String?,
     onRetry: () -> Unit,
     onOpenBook: (CatalogBook) -> Unit,
+    onBanUser: (String) -> Unit,
+    onUnbanUser: () -> Unit,
 ) {
     var selectedTab by remember(profile.userId) { mutableStateOf(AdminDetailTab.ALL_BOOKS) }
 
@@ -600,6 +700,18 @@ private fun AdminUserDetailContent(
                             }
                         }
                     }
+                }
+
+                // Moderation & Ban/Unban controls
+                item(key = "user_moderation") {
+                    AdminUserModerationCard(
+                        userName = profile.displayName.ifBlank { "Okur" },
+                        banInfo = banInfo,
+                        isSelfAdmin = isAdminEmail(profile.email),
+                        isBusy = isModerating,
+                        onBanConfirm = onBanUser,
+                        onUnban = onUnbanUser,
+                    )
                 }
 
                 // Category tabs
@@ -1008,6 +1120,385 @@ private fun AdminEmptyBox(message: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(18.dp),
         )
+    }
+}
+
+@Composable
+private fun AdminSpotlightEditorCard(
+    currentSpotlight: ClubSpotlight?,
+    onPublish: (String, String, String?, String, String, Int) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var bookTitle by remember(currentSpotlight?.bookTitle) { mutableStateOf(currentSpotlight?.bookTitle.orEmpty()) }
+    var bookAuthor by remember(currentSpotlight?.bookAuthor) { mutableStateOf(currentSpotlight?.bookAuthor.orEmpty()) }
+    var coverUrl by remember(currentSpotlight?.coverUrl) { mutableStateOf(currentSpotlight?.coverUrl.orEmpty()) }
+    var annTitle by remember(currentSpotlight?.announcementTitle) { mutableStateOf(currentSpotlight?.announcementTitle.orEmpty()) }
+    var annBody by remember(currentSpotlight?.announcementBody) { mutableStateOf(currentSpotlight?.announcementBody.orEmpty()) }
+    var goalText by remember(currentSpotlight?.clubMonthlyPageGoal) {
+        mutableStateOf((currentSpotlight?.clubMonthlyPageGoal ?: 10000L).toString())
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_spotlight_editor_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column {
+                        Text(
+                            text = "Ayın Kulüp Kitabı & Duyuru Panosu",
+                            fontFamily = LoraFontFamily,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        )
+                        Text(
+                            text = currentSpotlight?.bookTitle?.takeIf { it.isNotBlank() }?.let { "Yayında: $it" }
+                                ?: "Kulüp ana ekranında vitrin yayınla",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Text(
+                    text = if (expanded) "Gizle" else "Düzenle",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            if (expanded) {
+                OutlinedTextField(
+                    value = bookTitle,
+                    onValueChange = { if (it.length <= 200) bookTitle = it },
+                    label = { Text("Ayın Kitabı Başlığı") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = bookAuthor,
+                    onValueChange = { if (it.length <= 160) bookAuthor = it },
+                    label = { Text("Yazar") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = coverUrl,
+                    onValueChange = { if (it.length <= 500) coverUrl = it },
+                    label = { Text("Kapak Görseli URL (opsiyonel, https://)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = annTitle,
+                    onValueChange = { if (it.length <= 160) annTitle = it },
+                    label = { Text("Duyuru Başlığı") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = annBody,
+                    onValueChange = { if (it.length <= 1000) annBody = it },
+                    label = { Text("Duyuru Metni") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = goalText,
+                    onValueChange = { if (it.all(Char::isDigit) && it.length <= 6) goalText = it },
+                    label = { Text("Kulüp Ortak Aylık Sayfa Hedefi") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = {
+                        val goal = goalText.toIntOrNull()?.coerceIn(100, 1_000_000) ?: 10_000
+                        onPublish(
+                            bookTitle.trim(),
+                            bookAuthor.trim(),
+                            coverUrl.trim().takeIf { it.startsWith("https://") },
+                            annTitle.trim(),
+                            annBody.trim(),
+                            goal,
+                        )
+                        expanded = false
+                    },
+                    enabled = bookTitle.trim().isNotEmpty() && bookAuthor.trim().isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_publish_spotlight_button"),
+                ) {
+                    Text("Kulüpte Yayınla")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminClubEventsEditorCard(
+    onCreatePoll: (String, String, List<Pair<String, String>>) -> Unit,
+    onCreateDiscussion: (String, String, String) -> Unit,
+    onPublishOfficialQuote: (String, String, String) -> Unit,
+) {
+    var activeSection by remember { mutableStateOf<String?>(null) }
+
+    // Poll fields
+    var pollTitle by remember { mutableStateOf("Gelecek Ay Hangi Kitabı Okuyalım?") }
+    var pollMonth by remember { mutableStateOf("Bu Ay") }
+    var opt1Title by remember { mutableStateOf("") }
+    var opt1Author by remember { mutableStateOf("") }
+    var opt2Title by remember { mutableStateOf("") }
+    var opt2Author by remember { mutableStateOf("") }
+    var opt3Title by remember { mutableStateOf("") }
+    var opt3Author by remember { mutableStateOf("") }
+
+    // Discussion fields
+    var discWeek by remember { mutableStateOf("Haftanın Sorusu") }
+    var discTitle by remember { mutableStateOf("") }
+    var discPrompt by remember { mutableStateOf("") }
+
+    // Official Quote fields
+    var quoteText by remember { mutableStateOf("") }
+    var quoteBook by remember { mutableStateOf("") }
+    var quoteAuthor by remember { mutableStateOf("") }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_club_events_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Kulüp Etkinlikleri Yönetimi (Admin)",
+                fontFamily = LoraFontFamily,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = activeSection == "poll",
+                        onClick = { activeSection = if (activeSection == "poll") null else "poll" },
+                        leadingIcon = { Icon(Icons.Rounded.HowToVote, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Kitap Oylaması") },
+                        modifier = Modifier.testTag("admin_toggle_poll_editor"),
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = activeSection == "discussion",
+                        onClick = { activeSection = if (activeSection == "discussion") null else "discussion" },
+                        leadingIcon = { Icon(Icons.Rounded.Forum, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Haftanın Tartışması") },
+                        modifier = Modifier.testTag("admin_toggle_discussion_editor"),
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = activeSection == "quote",
+                        onClick = { activeSection = if (activeSection == "quote") null else "quote" },
+                        leadingIcon = { Icon(Icons.Rounded.FormatQuote, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Resmi Widget Sözü") },
+                        modifier = Modifier.testTag("admin_toggle_quote_editor"),
+                    )
+                }
+            }
+
+            when (activeSection) {
+                "poll" -> {
+                    OutlinedTextField(
+                        value = pollTitle,
+                        onValueChange = { pollTitle = it.take(120) },
+                        label = { Text("Oylama başlığı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = pollMonth,
+                        onValueChange = { pollMonth = it.take(40) },
+                        label = { Text("Dönem etiketi (Örn: Mayıs 2026)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = opt1Title,
+                        onValueChange = { opt1Title = it.take(120) },
+                        label = { Text("1. Aday Kitap") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = opt1Author,
+                        onValueChange = { opt1Author = it.take(100) },
+                        label = { Text("1. Yazar") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = opt2Title,
+                        onValueChange = { opt2Title = it.take(120) },
+                        label = { Text("2. Aday Kitap") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = opt2Author,
+                        onValueChange = { opt2Author = it.take(100) },
+                        label = { Text("2. Yazar") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = opt3Title,
+                        onValueChange = { opt3Title = it.take(120) },
+                        label = { Text("3. Aday Kitap (isteğe bağlı)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = opt3Author,
+                        onValueChange = { opt3Author = it.take(100) },
+                        label = { Text("3. Yazar") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            val opts = listOf(
+                                opt1Title.trim() to opt1Author.trim(),
+                                opt2Title.trim() to opt2Author.trim(),
+                                opt3Title.trim() to opt3Author.trim(),
+                            ).filter { it.first.isNotBlank() }
+                            if (opts.size >= 2) {
+                                onCreatePoll(pollTitle.trim(), pollMonth.trim(), opts)
+                                opt1Title = ""; opt1Author = ""; opt2Title = ""; opt2Author = ""; opt3Title = ""; opt3Author = ""
+                                activeSection = null
+                            }
+                        },
+                        enabled = opt1Title.trim().isNotBlank() && opt2Title.trim().isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_publish_poll_button"),
+                    ) {
+                        Text("Oylamayı Başlat")
+                    }
+                }
+
+                "discussion" -> {
+                    OutlinedTextField(
+                        value = discWeek,
+                        onValueChange = { discWeek = it.take(50) },
+                        label = { Text("Hafta etiketi") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = discTitle,
+                        onValueChange = { discTitle = it.take(140) },
+                        label = { Text("Tartışma sorusu başlığı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = discPrompt,
+                        onValueChange = { discPrompt = it.take(500) },
+                        label = { Text("Açıklama / detay") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            onCreateDiscussion(discTitle.trim(), discPrompt.trim(), discWeek.trim())
+                            discTitle = ""; discPrompt = ""
+                            activeSection = null
+                        },
+                        enabled = discTitle.trim().length >= 4,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_publish_discussion_button"),
+                    ) {
+                        Text("Tartışmayı Yayınla")
+                    }
+                }
+
+                "quote" -> {
+                    OutlinedTextField(
+                        value = quoteText,
+                        onValueChange = { quoteText = it.take(400) },
+                        label = { Text("Alıntı sözü (tüm kulübün widget havuzuna eklenir)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = quoteBook,
+                        onValueChange = { quoteBook = it.take(120) },
+                        label = { Text("Kitap adı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = quoteAuthor,
+                        onValueChange = { quoteAuthor = it.take(120) },
+                        label = { Text("Yazar") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            onPublishOfficialQuote(quoteText.trim(), quoteBook.trim(), quoteAuthor.trim())
+                            quoteText = ""; quoteBook = ""; quoteAuthor = ""
+                            activeSection = null
+                        },
+                        enabled = quoteText.trim().length >= 5 && quoteBook.trim().isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_publish_official_quote_button"),
+                    ) {
+                        Text("Resmi Alıntı Yayınla")
+                    }
+                }
+            }
+        }
     }
 }
 

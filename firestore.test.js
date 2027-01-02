@@ -754,6 +754,707 @@ test("Reading Club profiles, activities, book recommendations, and page-only dai
   await assertFails(bobDb.collection("bookRecommendations").doc("rec_1").delete());
 });
 
+test("Streak shields (max 5/month), onboarding, moodTags, and private friends list", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Ayşe",
+      readingGoal: 24,
+      dailyPageGoal: 15,
+      dailyMinuteGoal: 15,
+      streakShieldsMonth: "2027-01",
+      streakShieldsUsed: 1,
+      shieldedDates: ["2027-01-01"],
+      favoriteGenres: ["Türk Edebiyatı", "Bilim Kurgu"],
+      onboardingCompleted: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Max 5 shields/month enforced
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      streakShieldsUsed: 6,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Mood tags on UserBook (up to 5 allowed, 6 denied)
+  const bookRef = aliceDb.collection("users").doc(ALICE_UID).collection("books").doc("book_mood_1");
+  await assertSucceeds(
+    bookRef.set({
+      userId: ALICE_UID,
+      bookId: "book_mood_1",
+      title: "Dune",
+      author: "Frank Herbert",
+      status: "read",
+      moodTags: ["dark", "thoughtful", "thrilling"],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bookRef.update({
+      moodTags: ["a", "b", "c", "d", "e", "f"],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Private friend list via invite code
+  const friendRef = aliceDb.collection("users").doc(ALICE_UID).collection("friends").doc(BOB_UID);
+  await assertSucceeds(
+    friendRef.set({
+      userId: ALICE_UID,
+      friendUid: BOB_UID,
+      friendName: "Mehmet",
+      friendCode: "NYT-B456",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("friends").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("friends").get());
+  // Self-friend denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("friends").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      friendUid: ALICE_UID,
+      friendName: "Self",
+      createdAt: now,
+    })
+  );
+
+  // Extended ClubProfile with inviteCode, Reader DNA & duelWins
+  await assertSucceeds(
+    aliceDb.collection("clubProfiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Ayşe",
+      inviteCode: "NYT-A123",
+      currentStreakDays: 14,
+      longestStreakDays: 20,
+      monthlyPages: 310,
+      monthlyBooks: 2,
+      yearlyBooks: 12,
+      totalPagesRead: 3400,
+      readerPersona: "Gece Filozofu",
+      topMoods: ["thoughtful", "dark"],
+      recentFinishedTitles: ["Dune — Frank Herbert"],
+      duelWins: 3,
+      bingoCompletedCount: 2,
+      visibility: "public",
+      updatedAt: now,
+    })
+  );
+});
+
+test("Buddy reads (+ spoiler-protected notes) & 7-day reading duels: strictly 2 participants only", async () => {
+  const CHARLIE_UID = "charlie_789";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Buddy Read room
+  const buddyRef = aliceDb.collection("buddyReads").doc("buddy_1");
+  await assertSucceeds(
+    buddyRef.set({
+      memberUids: [ALICE_UID, BOB_UID],
+      creatorUid: ALICE_UID,
+      partnerUid: BOB_UID,
+      creatorName: "Ayşe",
+      partnerName: "Mehmet",
+      bookId: "OL45804W",
+      bookTitle: "Kürk Mantolu Madonna",
+      bookAuthor: "Sabahattin Ali",
+      pageCount: 160,
+      creatorPage: 45,
+      partnerPage: 30,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Both participants can query & update pages; Charlie is denied
+  await assertSucceeds(bobDb.collection("buddyReads").where("memberUids", "array-contains", BOB_UID).get());
+  await assertSucceeds(
+    bobDb.collection("buddyReads").doc("buddy_1").update({
+      partnerPage: 62,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(charlieDb.collection("buddyReads").doc("buddy_1").get());
+  await assertFails(charlieDb.collection("buddyReads").where("memberUids", "array-contains", ALICE_UID).get());
+
+  // Spoiler-protected page note inside BuddyRead
+  const noteRef = bobDb.collection("buddyReads").doc("buddy_1").collection("notes").doc("note_p60");
+  await assertSucceeds(
+    noteRef.set({
+      memberUids: [ALICE_UID, BOB_UID],
+      authorUid: BOB_UID,
+      authorName: "Mehmet",
+      pageNumber: 60,
+      text: "60. sayfadaki mektup bölümü harikaydı!",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("buddyReads").doc("buddy_1").collection("notes")
+      .where("memberUids", "array-contains", ALICE_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("buddyReads").doc("buddy_1").collection("notes").doc("note_p60").get()
+  );
+  await assertFails(
+    charlieDb.collection("buddyReads").doc("buddy_1").collection("notes")
+      .where("memberUids", "array-contains", CHARLIE_UID).get()
+  );
+
+  // 7-day Reading Duel
+  const duelRef = aliceDb.collection("readingDuels").doc("duel_1");
+  await assertSucceeds(
+    duelRef.set({
+      memberUids: [ALICE_UID, BOB_UID],
+      challengerUid: ALICE_UID,
+      challengerName: "Ayşe",
+      opponentUid: BOB_UID,
+      opponentName: "Mehmet",
+      startDateIso: "2027-01-01",
+      endDateIso: "2027-01-08",
+      challengerPages: 0,
+      opponentPages: 0,
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Opponent accepts & updates pages
+  await assertSucceeds(
+    bobDb.collection("readingDuels").doc("duel_1").update({
+      status: "active",
+      opponentPages: 42,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  // Third-party Charlie denied
+  await assertFails(charlieDb.collection("readingDuels").doc("duel_1").get());
+  await assertFails(
+    charlieDb.collection("readingDuels").doc("duel_1").update({
+      challengerPages: 999,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+});
+
+test("Club Spotlight (Book of the Month & Announcements): signed-in read, strictly verified admin write", async () => {
+  const ADMIN_EMAIL = "omerfaruktopaloglu38@gmail.com";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_1", { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const spoofAdminDb = testEnv.authenticatedContext("spoof_1", { email: ADMIN_EMAIL, email_verified: false }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const validSpotlight = {
+    bookId: "OL45804W",
+    bookTitle: "Kürk Mantolu Madonna",
+    bookAuthor: "Sabahattin Ali",
+    coverUrl: "https://covers.openlibrary.org/b/id/12345-L.jpg",
+    announcementTitle: "Ocak Ayı Kulüp Kitabımız",
+    announcementBody: "Bu ay hep birlikte 15.000 sayfa okuyoruz!",
+    clubMonthlyPageGoal: 15000,
+    monthLabel: "Ocak 2027",
+    updatedByUid: "admin_1",
+    updatedAt: now,
+  };
+
+  // Regular user and unverified spoofed admin CANNOT write
+  await assertFails(
+    aliceDb.collection("clubSpotlight").doc("current").set({
+      ...validSpotlight,
+      updatedByUid: ALICE_UID,
+    })
+  );
+  await assertFails(
+    spoofAdminDb.collection("clubSpotlight").doc("current").set({
+      ...validSpotlight,
+      updatedByUid: "spoof_1",
+    })
+  );
+
+  // Verified admin succeeds
+  await assertSucceeds(adminDb.collection("clubSpotlight").doc("current").set(validSpotlight));
+
+  // Signed-in members can read; unauthenticated denied
+  await assertSucceeds(aliceDb.collection("clubSpotlight").doc("current").get());
+  await assertFails(unauthDb.collection("clubSpotlight").doc("current").get());
+});
+
+test("Club Book Polls, Group Marathons, Blind Book Packs, Community Quote Wall & Weekly Discussions", async () => {
+  const ADMIN_EMAIL = "omerfaruktopaloglu38@gmail.com";
+  const CHARLIE_UID = "charlie_789";
+  const adminDb = testEnv.authenticatedContext("admin_1", { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // 1. Club Poll: only admin creates, members cast strictly their own vote
+  const pollPayload = {
+    title: "Şubat Ayı Kulüp Kitabı Oylaması",
+    monthLabel: "Şubat 2027",
+    optionTitles: ["Kürk Mantolu Madonna", "Satranç", "1984"],
+    optionAuthors: ["Sabahattin Ali", "Stefan Zweig", "George Orwell"],
+    optionBookIds: ["b1", "b2", "b3"],
+    optionCoverUrls: ["", "", ""],
+    votes: {},
+    status: "open",
+    createdByUid: "admin_1",
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertFails(aliceDb.collection("clubPolls").doc("poll_1").set({ ...pollPayload, createdByUid: ALICE_UID }));
+  await assertSucceeds(adminDb.collection("clubPolls").doc("poll_1").set(pollPayload));
+  await assertSucceeds(aliceDb.collection("clubPolls").doc("poll_1").update({
+    [`votes.${ALICE_UID}`]: 1,
+    updatedAt: new Date(Date.now() - 500),
+  }));
+  // Bob cannot overwrite Alice's vote
+  await assertFails(bobDb.collection("clubPolls").doc("poll_1").update({
+    [`votes.${ALICE_UID}`]: 0,
+    updatedAt: new Date(Date.now() - 400),
+  }));
+
+  // 2. Group Marathon: each member updates strictly their own contribution
+  await assertSucceeds(aliceDb.collection("clubMarathons").doc("mar_1").set({
+    title: "Haftalık 2500 Sayfa Maratonu",
+    description: "Hep birlikte bu hafta 2500 sayfaya ulaşalım!",
+    targetPages: 2500,
+    startDateIso: "2027-01-01",
+    endDateIso: "2027-01-08",
+    creatorUid: ALICE_UID,
+    creatorName: "Ayşe",
+    contributions: { [ALICE_UID]: 120 },
+    participantNames: { [ALICE_UID]: "Ayşe" },
+    status: "active",
+    visibility: "public",
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertSucceeds(bobDb.collection("clubMarathons").doc("mar_1").update({
+    [`contributions.${BOB_UID}`]: 85,
+    [`participantNames.${BOB_UID}`]: "Mehmet",
+    updatedAt: new Date(Date.now() - 300),
+  }));
+  await assertFails(bobDb.collection("clubMarathons").doc("mar_1").update({
+    [`contributions.${ALICE_UID}`]: 9999,
+    updatedAt: new Date(Date.now() - 200),
+  }));
+
+  // 3. Blind Date Book Pack: strictly 2 participants, only recipient can unwrap
+  await assertSucceeds(aliceDb.collection("blindBookPacks").doc("pack_1").set({
+    memberUids: [ALICE_UID, BOB_UID],
+    fromUserId: ALICE_UID,
+    fromUserName: "Ayşe",
+    toUserId: BOB_UID,
+    toUserName: "Mehmet",
+    clueMoods: ["Düşündürücü", "Duygusal"],
+    clueHint: "Berlin'de bir sanat galerisinde başlayan unutulmaz bir hikaye...",
+    bookId: "OL45804W",
+    bookTitle: "Kürk Mantolu Madonna",
+    bookAuthor: "Sabahattin Ali",
+    opened: false,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertFails(charlieDb.collection("blindBookPacks").doc("pack_1").get());
+  await assertFails(aliceDb.collection("blindBookPacks").doc("pack_1").update({ opened: true, updatedAt: new Date(Date.now() - 100) }));
+  await assertSucceeds(bobDb.collection("blindBookPacks").doc("pack_1").update({ opened: true, updatedAt: new Date(Date.now() - 100) }));
+
+  // 4. Community Quote Wall: signed-in create/like, non-admin cannot mark official curated
+  await assertFails(aliceDb.collection("clubQuotes").doc("cq_bad").set({
+    userId: ALICE_UID,
+    userName: "Ayşe",
+    bookId: "OL45804W",
+    bookTitle: "Kürk Mantolu Madonna",
+    bookAuthor: "Sabahattin Ali",
+    text: "Harika bir alıntı metni.",
+    themeKey: "night",
+    likedByUids: [],
+    isOfficialCurated: true,
+    visibility: "public",
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertSucceeds(aliceDb.collection("clubQuotes").doc("cq_1").set({
+    userId: ALICE_UID,
+    userName: "Ayşe",
+    bookId: "OL45804W",
+    bookTitle: "Kürk Mantolu Madonna",
+    bookAuthor: "Sabahattin Ali",
+    text: "Tesadüf seni önüme çıkarmasaydı, gene aynı şekilde yaşayıp gidecektim.",
+    themeKey: "night",
+    likedByUids: [],
+    isOfficialCurated: false,
+    visibility: "public",
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertSucceeds(bobDb.collection("clubQuotes").doc("cq_1").update({
+    likedByUids: [BOB_UID],
+    updatedAt: new Date(Date.now() - 100),
+  }));
+
+  // 5. Weekly Admin Discussion + Member Replies
+  await assertFails(aliceDb.collection("clubDiscussions").doc("disc_1").set({
+    questionTitle: "Haftanın Sorusu",
+    questionPrompt: "En sevdiğiniz son?",
+    weekLabel: "1. Hafta",
+    createdByUid: ALICE_UID,
+    status: "open",
+    visibility: "public",
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertSucceeds(adminDb.collection("clubDiscussions").doc("disc_1").set({
+    questionTitle: "Sizi en çok etkileyen kitap sonu hangisi?",
+    questionPrompt: "Spoiler vermeden kitabın adını ve hissettirdiklerini paylaşın.",
+    weekLabel: "Ocak 2027",
+    createdByUid: "admin_1",
+    status: "open",
+    visibility: "public",
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertSucceeds(aliceDb.collection("clubDiscussions").doc("disc_1").collection("replies").doc("rep_1").set({
+    userId: ALICE_UID,
+    userName: "Ayşe",
+    text: "Kürk Mantolu Madonna'nın son sayfaları hâlâ aklımda!",
+    createdAt: now,
+  }));
+});
+
+test("Mutual friendships: pending request, recipient-only accept, stranger isolation, and unfriend", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789").firestore();
+  const now = new Date(Date.now() - 2000);
+  const pairId = `${ALICE_UID}_${BOB_UID}`;
+
+  // Cannot create directly as accepted (must start pending)
+  await assertFails(
+    aliceDb.collection("friendships").doc(pairId).set({
+      memberUids: [ALICE_UID, BOB_UID],
+      requesterUid: ALICE_UID,
+      requesterName: "Ayşe",
+      recipientUid: BOB_UID,
+      recipientName: "Mehmet",
+      status: "accepted",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice sends pending request to Bob
+  await assertSucceeds(
+    aliceDb.collection("friendships").doc(pairId).set({
+      memberUids: [ALICE_UID, BOB_UID],
+      requesterUid: ALICE_UID,
+      requesterName: "Ayşe",
+      requesterCode: "NYT-AAAA",
+      recipientUid: BOB_UID,
+      recipientName: "Mehmet",
+      recipientCode: "NYT-BBBB",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Both Alice & Bob can list their own friendships; Charlie cannot read or list
+  await assertSucceeds(aliceDb.collection("friendships").where("memberUids", "array-contains", ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("friendships").where("memberUids", "array-contains", BOB_UID).get());
+  await assertFails(charlieDb.collection("friendships").doc(pairId).get());
+  await assertFails(charlieDb.collection("friendships").get());
+
+  // Requester (Alice) CANNOT self-accept her own request
+  await assertFails(
+    aliceDb.collection("friendships").doc(pairId).update({
+      status: "accepted",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Recipient (Bob) CAN accept pending request
+  await assertSucceeds(
+    bobDb.collection("friendships").doc(pairId).update({
+      status: "accepted",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Charlie cannot delete; Alice or Bob can unfriend
+  await assertFails(charlieDb.collection("friendships").doc(pairId).delete());
+  await assertSucceeds(aliceDb.collection("friendships").doc(pairId).delete());
+});
+
+test("Half-star book rating (ratingHalfSteps 0..10): valid accepted, out-of-range denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("books").doc("book_half_star").set({
+      userId: ALICE_UID,
+      bookId: "book_half_star",
+      title: "Satranç",
+      author: "Stefan Zweig",
+      status: "read",
+      rating: 5,
+      ratingHalfSteps: 9,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 11 half-steps (5.5 stars) must be rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("books").doc("book_half_star").update({
+      ratingHalfSteps: 11,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Admin moderation: delete any club post, review, discussion reply, or buddy-read message", async () => {
+  const ADMIN_EMAIL = "omerfaruktopaloglu38@gmail.com";
+  const adminDb = testEnv.authenticatedContext("admin_1", { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice creates a review, club activity, recommendation, club quote, discussion reply, and buddy read message
+  await assertSucceeds(
+    aliceDb.collection("bookReviews").doc("rev_mod_1").set({
+      userId: ALICE_UID,
+      bookId: "OL45804W",
+      bookTitle: "Kürk Mantolu Madonna",
+      bookAuthor: "Sabahattin Ali",
+      authorName: "Ayşe",
+      rating: 5,
+      comment: "Çok etkileyici bir roman.",
+      spoiler: false,
+      visibility: "public",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("clubActivities").doc("act_mod_1").set({
+      userId: ALICE_UID,
+      userName: "Ayşe",
+      activityType: "finished_book",
+      bookTitle: "Kürk Mantolu Madonna",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("clubDiscussions").doc("disc_mod_1").set({
+      questionTitle: "Haftalık Tartışma",
+      questionPrompt: "Görüşleriniz?",
+      weekLabel: "Ocak 2027",
+      createdByUid: "admin_1",
+      status: "open",
+      visibility: "public",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("clubDiscussions").doc("disc_mod_1").collection("replies").doc("rep_mod_1").set({
+      userId: ALICE_UID,
+      userName: "Ayşe",
+      text: "Silinecek örnek mesaj",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("buddyReads").doc("br_mod_1").set({
+      memberUids: [ALICE_UID, BOB_UID],
+      creatorUid: ALICE_UID,
+      partnerUid: BOB_UID,
+      creatorName: "Ayşe",
+      partnerName: "Mehmet",
+      bookId: "OL45804W",
+      bookTitle: "Kürk Mantolu Madonna",
+      bookAuthor: "Sabahattin Ali",
+      creatorPage: 10,
+      partnerPage: 10,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("buddyReads").doc("br_mod_1").collection("notes").doc("note_mod_1").set({
+      memberUids: [ALICE_UID, BOB_UID],
+      authorUid: ALICE_UID,
+      authorName: "Ayşe",
+      pageNumber: 12,
+      text: "Ortak okuma mesajı",
+      createdAt: now,
+    })
+  );
+
+  // Regular user Bob CANNOT delete Alice's review, activity, discussion reply, or buddy note
+  await assertFails(bobDb.collection("bookReviews").doc("rev_mod_1").delete());
+  await assertFails(bobDb.collection("clubActivities").doc("act_mod_1").delete());
+  await assertFails(bobDb.collection("clubDiscussions").doc("disc_mod_1").collection("replies").doc("rep_mod_1").delete());
+  await assertFails(bobDb.collection("buddyReads").doc("br_mod_1").collection("notes").doc("note_mod_1").delete());
+
+  // Admin CAN read buddy read notes and delete all of Alice's messages/posts
+  await assertSucceeds(adminDb.collection("buddyReads").doc("br_mod_1").collection("notes").get());
+  await assertSucceeds(adminDb.collection("bookReviews").doc("rev_mod_1").delete());
+  await assertSucceeds(adminDb.collection("clubActivities").doc("act_mod_1").delete());
+  await assertSucceeds(adminDb.collection("clubDiscussions").doc("disc_mod_1").collection("replies").doc("rep_mod_1").delete());
+  await assertSucceeds(adminDb.collection("buddyReads").doc("br_mod_1").collection("notes").doc("note_mod_1").delete());
+  await assertSucceeds(adminDb.collection("clubDiscussions").doc("disc_mod_1").delete());
+});
+
+test("Admin ban power: /bannedUsers registry, self-ban blocked, banned user blocked from social writes, unban restores access", async () => {
+  const ADMIN_EMAIL = "omerfaruktopaloglu38@gmail.com";
+  const adminDb = testEnv.authenticatedContext("admin_1", { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const spoofAdminDb = testEnv.authenticatedContext("spoof_1", { email: ADMIN_EMAIL, email_verified: false }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Regular user & spoofed admin CANNOT ban anyone
+  await assertFails(
+    aliceDb.collection("bannedUsers").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Mehmet",
+      reason: "Test",
+      bannedByUid: ALICE_UID,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    spoofAdminDb.collection("bannedUsers").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Mehmet",
+      reason: "Test",
+      bannedByUid: "spoof_1",
+      createdAt: now,
+    })
+  );
+
+  // Admin CANNOT self-ban
+  await assertFails(
+    adminDb.collection("bannedUsers").doc("admin_1").set({
+      userId: "admin_1",
+      displayName: "Admin",
+      reason: "Self ban",
+      bannedByUid: "admin_1",
+      createdAt: now,
+    })
+  );
+
+  // Admin bans Bob
+  await assertSucceeds(
+    adminDb.collection("bannedUsers").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Mehmet",
+      email: "bob@example.com",
+      reason: "Topluluk kuralları ihlali",
+      bannedByUid: "admin_1",
+      createdAt: now,
+    })
+  );
+
+  // Bob can read his own ban status, Alice cannot read Bob's ban status or list bannedUsers, Admin can list
+  await assertSucceeds(bobDb.collection("bannedUsers").doc(BOB_UID).get());
+  await assertFails(aliceDb.collection("bannedUsers").doc(BOB_UID).get());
+  await assertFails(aliceDb.collection("bannedUsers").get());
+  await assertSucceeds(adminDb.collection("bannedUsers").get());
+
+  // Banned Bob is BLOCKED server-side from creating club activities, reviews, quotes, replies, or friend requests
+  await assertFails(
+    bobDb.collection("clubActivities").doc("bob_banned_act").set({
+      userId: BOB_UID,
+      userName: "Mehmet",
+      activityType: "finished_book",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("bookReviews").doc("bob_banned_rev").set({
+      userId: BOB_UID,
+      bookId: "OL45804W",
+      bookTitle: "Kürk Mantolu Madonna",
+      bookAuthor: "Sabahattin Ali",
+      authorName: "Mehmet",
+      rating: 4,
+      comment: "Spam mesajı",
+      spoiler: false,
+      visibility: "public",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("clubQuotes").doc("bob_banned_q").set({
+      userId: BOB_UID,
+      userName: "Mehmet",
+      bookId: "OL45804W",
+      bookTitle: "Kürk Mantolu Madonna",
+      bookAuthor: "Sabahattin Ali",
+      text: "Banlı kullanıcı alıntısı.",
+      themeKey: "night",
+      likedByUids: [],
+      isOfficialCurated: false,
+      visibility: "public",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("friendships").doc(`${ALICE_UID}_${BOB_UID}`).set({
+      memberUids: [ALICE_UID, BOB_UID],
+      requesterUid: BOB_UID,
+      requesterName: "Mehmet",
+      recipientUid: ALICE_UID,
+      recipientName: "Ayşe",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob CANNOT unban himself; Admin CAN unban Bob
+  await assertFails(bobDb.collection("bannedUsers").doc(BOB_UID).delete());
+  await assertSucceeds(adminDb.collection("bannedUsers").doc(BOB_UID).delete());
+
+  // After unban, Bob can post again
+  await assertSucceeds(
+    bobDb.collection("clubActivities").doc("bob_restored_act").set({
+      userId: BOB_UID,
+      userName: "Mehmet",
+      activityType: "finished_book",
+      visibility: "public",
+      createdAt: now,
+    })
+  );
+});
+
+
+
+
+
 
 
 
